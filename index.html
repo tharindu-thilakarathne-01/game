@@ -26,7 +26,7 @@
 
   <!-- In-game HUD -->
   <div id="hud" class="hidden">
-    <div class="hud-top">
+    <div id="story-hud-top" class="hud-top">
       <div class="hud-card">
         <span class="label">SCORE</span>
         <span id="score-value" class="value">0</span>
@@ -38,6 +38,21 @@
       <div class="hud-card right-card">
         <span class="label">ANIMALS</span>
         <span id="kills-value" class="value">0</span>
+      </div>
+    </div>
+
+    <div id="coop-hud-top" class="hud-top hidden">
+      <div class="hud-card team-card-red">
+        <span class="label">RED TEAM</span>
+        <span id="red-score-value" class="value">0</span>
+      </div>
+      <div class="hud-card center-card">
+        <span id="coop-room-label" class="label">MATCH</span>
+        <span id="match-timer-value" class="value">03:00</span>
+      </div>
+      <div class="hud-card right-card team-card-blue">
+        <span class="label">BLUE TEAM</span>
+        <span id="blue-score-value" class="value">0</span>
       </div>
     </div>
 
@@ -149,7 +164,29 @@
 
         <div id="mp-actions" class="mp-actions">
           <button id="play-btn" class="btn-primary">PLAY SOLO</button>
-          <button id="host-btn" class="btn-secondary">HOST CO-OP</button>
+          <button id="host-btn" class="btn-secondary">CREATE ROOM</button>
+        </div>
+
+        <div id="host-setup-box" class="mp-lobby hidden">
+          <div class="loadout-title">CREATE ROOM</div>
+          <input id="room-name-input" class="mp-input" type="text" maxlength="20" placeholder="Room Name (e.g. Valley Clash)" />
+          <div class="setup-row">
+            <select id="room-mode-select" class="mp-input weapon-select">
+              <option value="coop" selected>CO-OP (Team vs Team)</option>
+              <option value="story">STORY (vs Animals)</option>
+            </select>
+            <select id="room-time-select" class="mp-input weapon-select">
+              <option value="120">2 min</option>
+              <option value="180" selected>3 min</option>
+              <option value="300">5 min</option>
+              <option value="600">10 min</option>
+              <option value="0">No Limit</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button id="confirm-host-btn" class="btn-primary btn-compact">CREATE</button>
+            <button id="cancel-host-btn" class="btn-secondary btn-compact">CANCEL</button>
+          </div>
         </div>
 
         <div id="mp-join-row" class="mp-join-row">
@@ -158,11 +195,27 @@
         </div>
 
         <div id="mp-lobby" class="mp-lobby hidden">
+          <div id="lobby-room-name" class="lobby-room-name">WILDWOOD ROOM</div>
           <div class="lobby-code-row">
-            <span class="label">ROOM CODE</span>
+            <span class="label">CODE</span>
             <span id="lobby-room-code" class="lobby-code">------</span>
             <button id="copy-code-btn" class="btn-mini">COPY</button>
+            <span id="lobby-time-badge" class="time-pill">03:00</span>
           </div>
+
+          <div class="mode-pick-row">
+            <span class="slot-label">MODE</span>
+            <div class="seg-toggle">
+              <button id="lobby-mode-coop" class="seg-btn active" type="button">CO-OP (PVP)</button>
+              <button id="lobby-mode-story" class="seg-btn" type="button">STORY</button>
+            </div>
+          </div>
+
+          <div id="team-picker-box" class="team-picker-box">
+            <button id="pick-team-red" class="team-btn red active" type="button">RED TEAM</button>
+            <button id="pick-team-blue" class="team-btn blue" type="button">BLUE TEAM</button>
+          </div>
+
           <div id="lobby-players" class="lobby-players">Players: 1</div>
           <div class="btn-row">
             <button id="lobby-start-btn" class="btn-primary">START GAME</button>
@@ -229,11 +282,21 @@
     </div>
   </div>
 
+  <!-- Respawn Countdown Overlay (5s PvP Respawn) -->
+  <div id="respawn-overlay" class="overlay hidden">
+    <div class="panel compact">
+      <div class="badge danger">ELIMINATED</div>
+      <h2 class="title-sm">RESPAWNING IN</h2>
+      <div id="respawn-countdown" class="respawn-num">5</div>
+      <p class="subtitle">Spawning at a random location…</p>
+    </div>
+  </div>
+
   <!-- Game Over Screen -->
   <div id="gameover-screen" class="overlay hidden">
     <div class="panel">
-      <div class="badge danger">OUT OF HEALTH</div>
-      <h2 class="title-sm">GAME OVER</h2>
+      <div id="gameover-badge" class="badge danger">OUT OF HEALTH</div>
+      <h2 id="gameover-title" class="title-sm">GAME OVER</h2>
       <div class="stats-grid">
         <div class="stat">
           <span class="label">SCORE</span>

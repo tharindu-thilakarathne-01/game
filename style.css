@@ -901,3 +901,87 @@ kbd {
   border-color: var(--accent);
   color: #fde047;
 }
+
+/* Room Setup, Team Picker & PvP Scoreboard */
+.setup-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lobby-room-name {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #fefce8;
+  text-transform: uppercase;
+}
+
+.time-pill {
+  font-size: 11px;
+  font-weight: 800;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.mode-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.team-picker-box {
+  display: flex;
+  gap: 8px;
+}
+
+.team-btn {
+  flex: 1;
+  cursor: pointer;
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.28);
+  color: #cbd5e1;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.team-btn.red.active {
+  background: rgba(220, 38, 38, 0.85);
+  border-color: #fca5a5;
+  color: #fff;
+}
+
+.team-btn.blue.active {
+  background: rgba(37, 99, 235, 0.85);
+  border-color: #93c5fd;
+  color: #fff;
+}
+
+.team-card-red {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+.team-card-red .label {
+  color: #fca5a5;
+}
+
+.team-card-blue {
+  border-color: rgba(96, 165, 250, 0.55);
+}
+.team-card-blue .label {
+  color: #93c5fd;
+}
+
+.respawn-num {
+  font-size: 64px;
+  font-weight: 900;
+  color: var(--accent);
+  line-height: 1.05;
+  margin: 8px 0 10px;
+}

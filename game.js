@@ -90,6 +90,34 @@ const coopHudBadgeEl = document.getElementById("coop-hud-badge");
 const hudRoomCodeEl = document.getElementById("hud-room-code");
 const hudPlayerCountEl = document.getElementById("hud-player-count");
 
+// Room Setup, Mode, Team PvP & Respawn DOM refs
+const storyHudTopEl = document.getElementById("story-hud-top");
+const coopHudTopEl = document.getElementById("coop-hud-top");
+const redScoreEl = document.getElementById("red-score-value");
+const blueScoreEl = document.getElementById("blue-score-value");
+const coopRoomLabelEl = document.getElementById("coop-room-label");
+const matchTimerEl = document.getElementById("match-timer-value");
+
+const hostSetupBoxEl = document.getElementById("host-setup-box");
+const roomNameInput = document.getElementById("room-name-input");
+const roomModeSelect = document.getElementById("room-mode-select");
+const roomTimeSelect = document.getElementById("room-time-select");
+const confirmHostBtn = document.getElementById("confirm-host-btn");
+const cancelHostBtn = document.getElementById("cancel-host-btn");
+
+const lobbyRoomNameEl = document.getElementById("lobby-room-name");
+const lobbyTimeBadgeEl = document.getElementById("lobby-time-badge");
+const lobbyModeCoopBtn = document.getElementById("lobby-mode-coop");
+const lobbyModeStoryBtn = document.getElementById("lobby-mode-story");
+const teamPickerBoxEl = document.getElementById("team-picker-box");
+const pickTeamRedBtn = document.getElementById("pick-team-red");
+const pickTeamBlueBtn = document.getElementById("pick-team-blue");
+
+const respawnOverlayEl = document.getElementById("respawn-overlay");
+const respawnCountdownEl = document.getElementById("respawn-countdown");
+const gameoverBadgeEl = document.getElementById("gameover-badge");
+const gameoverTitleEl = document.getElementById("gameover-title");
+
 // Weapon loadout DOM refs
 const slot1Select = document.getElementById("slot1-select");
 const slot2Select = document.getElementById("slot2-select");
@@ -1367,6 +1395,9 @@ function isInRiver(x, z) {
 let wasInRiver = false;
 let waterSplashTimer = 0;
 
+const PLAYABLE_LIMIT = ARENA_HALF + 105; // Lets you explore & climb right up the outer mountains!
+const climbableMountains = []; // { x, z, r, h }
+
 function getHillHeightAt(x, z) {
   let maxY = 0;
   for (const hill of valleyHills) {
@@ -1374,6 +1405,13 @@ function getHillHeightAt(x, z) {
     if (d < hill.r) {
       const t = 1 - d / hill.r;
       const y = hill.h * (t * t * (3 - 2 * t)); // smooth cosine mound
+      if (y > maxY) maxY = y;
+    }
+  }
+  for (const m of climbableMountains) {
+    const d = Math.hypot(x - m.x, z - m.z);
+    if (d < m.r) {
+      const y = (1 - d / m.r) * m.h;
       if (y > maxY) maxY = y;
     }
   }
@@ -1408,25 +1446,28 @@ function buildMountainRange() {
     const h = 42 + Math.random() * 58;
 
     const mtn = new THREE.Group();
-    mtn.position.set(mx, -2, mz);
+    mtn.position.set(mx, 0, mz);
     mtn.rotation.y = Math.random() * Math.PI * 2;
 
     // Lower forested slope
-    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h * 0.72, 7), i % 2 === 0 ? mtnRockMat : mtnForestMat);
+    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h * 0.72, 9), i % 2 === 0 ? mtnRockMat : mtnForestMat);
     base.position.y = h * 0.36;
     mtn.add(base);
 
     // Upper rocky peak
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(r * 0.62, h * 0.62, 6), mtnRockMat);
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(r * 0.62, h * 0.62, 8), mtnRockMat);
     peak.position.y = h * 0.68;
     mtn.add(peak);
 
     // Crisp snow cap on taller mountains
     if (h > 62) {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.27, h * 0.28, 6), snowMat);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.27, h * 0.28, 8), snowMat);
       cap.position.y = h * 0.87;
       mtn.add(cap);
     }
+
+    // Register mountain so players can walk right up to the peak!
+    climbableMountains.push({ x: mx, z: mz, r: r * 0.96, h: h * 0.96 });
 
     scene.add(mtn);
   }
@@ -1935,6 +1976,16 @@ const PEER_PREFIX = "wildwood-coop-";
 let netMode = "solo"; // "solo" | "host" | "client"
 let peer = null;
 let roomCode = "";
+let roomName = "WILDWOOD ROOM";
+let gameMode = "story"; // "story" (vs animals) | "coop" (Red vs Blue PvP)
+let myTeam = "red";     // "red" | "blue"
+let matchDuration = 180; // seconds (0 = unlimited)
+let matchTimeLeft = 180;
+let redScore = 0;
+let blueScore = 0;
+let isDead = false;
+let respawnTimer = 0;
+
 let hostConn = null;
 const clientConns = new Map(); // peerId -> DataConnection (host only)
 const remotePlayers = new Map(); // id -> { group, torsoGroup, leftLeg, rightLeg, aimPivot, name, targetPos, yaw, pitch, crouch, moving, sprinting, grounded, gait, colorIdx }
@@ -1967,18 +2018,82 @@ function setMpStatus(msg, kind = "") {
   mpStatusEl.className = "mp-status" + (kind ? ` ${kind}` : "");
 }
 
+function formatClock(sec) {
+  if (sec <= 0 && matchDuration === 0) return "∞";
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function setLocalTeam(team) {
+  myTeam = team === "blue" ? "blue" : "red";
+  pickTeamRedBtn.classList.toggle("active", myTeam === "red");
+  pickTeamBlueBtn.classList.toggle("active", myTeam === "blue");
+  if (netMode !== "solo") {
+    broadcast({ type: "teamChange", id: peer ? peer.id : "host", team: myTeam, name: myName });
+  }
+  updateCoopUI();
+}
+
+function setLobbyMode(mode) {
+  gameMode = mode === "coop" ? "coop" : "story";
+  lobbyModeCoopBtn.classList.toggle("active", gameMode === "coop");
+  lobbyModeStoryBtn.classList.toggle("active", gameMode === "story");
+  teamPickerBoxEl.classList.toggle("hidden", gameMode !== "coop");
+  if (netMode === "host") {
+    broadcast({ type: "roomMeta", roomName, gameMode, matchDuration });
+  }
+  updateCoopUI();
+}
+
+function applyRemoteTeamAppearance(rp, team) {
+  rp.team = team === "blue" ? "blue" : "red";
+  const isBlue = rp.team === "blue";
+  if (rp.jMat) rp.jMat.color.setHex(isBlue ? 0x2563eb : 0xdc2626);
+  if (rp.cMat) rp.cMat.color.setHex(isBlue ? 0x1d4ed8 : 0xb91c1c);
+  if (rp.tag) rp.group.remove(rp.tag);
+  const prefix = gameMode === "coop" ? (isBlue ? "[BLUE] " : "[RED] ") : "";
+  rp.tag = makeNameSprite(prefix + (rp.name || "Ranger"));
+  rp.tag.position.set(0, 2.35, 0);
+  rp.group.add(rp.tag);
+}
+
 function updateCoopUI() {
   const totalPlayers = 1 + (netMode === "host" ? clientConns.size : remotePlayers.size);
   if (netMode === "solo") {
     coopHudBadgeEl.classList.add("hidden");
+    storyHudTopEl.classList.remove("hidden");
+    coopHudTopEl.classList.add("hidden");
     return;
   }
+  lobbyRoomNameEl.textContent = roomName || "WILDWOOD ROOM";
   lobbyRoomCodeEl.textContent = roomCode || "------";
-  lobbyPlayersEl.textContent = `Rangers connected: ${totalPlayers}`;
+  lobbyTimeBadgeEl.textContent = formatClock(matchDuration);
+  lobbyModeCoopBtn.classList.toggle("active", gameMode === "coop");
+  lobbyModeStoryBtn.classList.toggle("active", gameMode === "story");
+  teamPickerBoxEl.classList.toggle("hidden", gameMode !== "coop");
+  pickTeamRedBtn.classList.toggle("active", myTeam === "red");
+  pickTeamBlueBtn.classList.toggle("active", myTeam === "blue");
+
+  const redCount = (myTeam === "red" ? 1 : 0) + Array.from(remotePlayers.values()).filter((p) => p.team === "red").length;
+  const blueCount = (myTeam === "blue" ? 1 : 0) + Array.from(remotePlayers.values()).filter((p) => p.team === "blue").length;
+  lobbyPlayersEl.textContent =
+    gameMode === "coop"
+      ? `Players: ${totalPlayers}  (RED ${redCount} vs BLUE ${blueCount})`
+      : `Rangers connected: ${totalPlayers}`;
+
   hudRoomCodeEl.textContent = roomCode || "------";
   hudPlayerCountEl.textContent = String(totalPlayers);
+  coopRoomLabelEl.textContent = roomName || "MATCH";
+  redScoreEl.textContent = String(redScore);
+  blueScoreEl.textContent = String(blueScore);
+  matchTimerEl.textContent = formatClock(matchTimeLeft);
+
   if (state === "playing") {
     coopHudBadgeEl.classList.remove("hidden");
+    storyHudTopEl.classList.toggle("hidden", gameMode === "coop");
+    coopHudTopEl.classList.toggle("hidden", gameMode !== "coop");
   }
 }
 
@@ -2082,7 +2197,10 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   const rp = {
     id,
     name,
+    team: colorIdx % 2 === 0 ? "red" : "blue",
     group,
+    jMat,
+    cMat,
     torsoGroup: torso,
     leftLeg: leftLegPivot,
     rightLeg: rightLegPivot,
@@ -2097,6 +2215,7 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
     gait: 0,
     tag,
   };
+  applyRemoteTeamAppearance(rp, rp.team);
   remotePlayers.set(id, rp);
   updateCoopUI();
   return rp;
@@ -2151,10 +2270,17 @@ function disconnectCoop() {
   clearRemotePlayers();
   netMode = "solo";
   roomCode = "";
+  gameMode = "story";
+  isDead = false;
+  respawnTimer = 0;
+  respawnOverlayEl.classList.add("hidden");
+  hostSetupBoxEl.classList.add("hidden");
   mpLobbyEl.classList.add("hidden");
   mpActionsEl.classList.remove("hidden");
   mpJoinRowEl.classList.remove("hidden");
   coopHudBadgeEl.classList.add("hidden");
+  storyHudTopEl.classList.remove("hidden");
+  coopHudTopEl.classList.add("hidden");
   setMpStatus("");
 }
 
@@ -2165,6 +2291,11 @@ function hostCoop() {
   }
   disconnectCoop();
   getCleanName();
+  roomName = (roomNameInput.value || "").trim().slice(0, 20) || "WILDWOOD ROOM";
+  gameMode = roomModeSelect.value === "story" ? "story" : "coop";
+  matchDuration = Number(roomTimeSelect.value || 180);
+  matchTimeLeft = matchDuration;
+  myTeam = "red";
   roomCode = generateRoomCode();
   netMode = "host";
   setMpStatus("Creating room...", "");
@@ -2184,9 +2315,10 @@ function hostCoop() {
     const colorIdx = clientConns.size - 1;
 
     conn.on("open", () => {
+      conn.send({ type: "roomMeta", roomName, gameMode, matchDuration });
       updateCoopUI();
       if (state === "playing") {
-        conn.send({ type: "start", wave, score, kills });
+        conn.send({ type: "start", wave, score, kills, roomName, gameMode, matchDuration, matchTimeLeft, redScore, blueScore });
       }
     });
 
@@ -2253,22 +2385,73 @@ function joinCoop() {
 function handleNetMessage(senderId, data, colorIdx = 0) {
   if (!data || !data.type) return;
 
+  if (data.type === "roomMeta" && netMode === "client") {
+    roomName = data.roomName || "WILDWOOD ROOM";
+    gameMode = data.gameMode === "coop" ? "coop" : "story";
+    matchDuration = Number(data.matchDuration ?? 180);
+    matchTimeLeft = matchDuration;
+    updateCoopUI();
+    return;
+  }
+
+  if (data.type === "teamChange") {
+    const id = netMode === "host" ? senderId : data.id;
+    if (peer && id === peer.id) return;
+    let rp = remotePlayers.get(id);
+    if (!rp) rp = createRemotePlayer(id, data.name || "Friend", colorIdx);
+    applyRemoteTeamAppearance(rp, data.team);
+    updateCoopUI();
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send({ ...data, id: senderId });
+      }
+    }
+    return;
+  }
+
+  if (data.type === "pvpHit") {
+    if (peer && data.targetId === peer.id && gameMode === "coop" && !isDead) {
+      damagePlayer(data.damage || 30, data.attackerTeam || "");
+    }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "pvpScore") {
+    redScore = data.redScore || 0;
+    blueScore = data.blueScore || 0;
+    updateCoopUI();
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
   if (data.type === "hello" && netMode === "host") {
     const rp = createRemotePlayer(senderId, data.name || "Friend", colorIdx);
+    if (data.team) applyRemoteTeamAppearance(rp, data.team);
     showToast(`${rp.name} JOINED!`, false, 1.6);
-    // Tell newcomer about existing remote players
     for (const [id, other] of remotePlayers) {
       if (id !== senderId) {
         const c = clientConns.get(senderId);
-        if (c && c.open) c.send({ type: "hello", id, name: other.name });
+        if (c && c.open) c.send({ type: "hello", id, name: other.name, team: other.team });
       }
     }
-    broadcast({ type: "hello", id: senderId, name: rp.name });
+    broadcast({ type: "hello", id: senderId, name: rp.name, team: rp.team });
     return;
   }
 
   if (data.type === "hello" && netMode === "client") {
-    if (data.id !== peer.id) createRemotePlayer(data.id, data.name || "Friend", remotePlayers.size);
+    if (data.id !== peer.id) {
+      const rp = createRemotePlayer(data.id, data.name || "Friend", remotePlayers.size);
+      if (data.team) applyRemoteTeamAppearance(rp, data.team);
+    }
     return;
   }
 
@@ -2276,6 +2459,12 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
     wave = data.wave || 1;
     score = data.score || 0;
     kills = data.kills || 0;
+    if (data.roomName) roomName = data.roomName;
+    if (data.gameMode) gameMode = data.gameMode;
+    if (typeof data.matchDuration === "number") matchDuration = data.matchDuration;
+    matchTimeLeft = typeof data.matchTimeLeft === "number" ? data.matchTimeLeft : matchDuration;
+    redScore = data.redScore || 0;
+    blueScore = data.blueScore || 0;
     startGame(true);
     return;
   }
@@ -2679,7 +2868,7 @@ function targetAnimalCount() {
 // COLLISION HELPERS
 // =============================================================================
 function resolveHorizontalCollision(pos, radius, feetY, height) {
-  const limit = ARENA_HALF - radius - 0.2;
+  const limit = PLAYABLE_LIMIT - radius - 0.5;
   pos.x = Math.max(-limit, Math.min(limit, pos.x));
   pos.z = Math.max(-limit, Math.min(limit, pos.z));
 
@@ -2731,8 +2920,8 @@ function getFloorHeightAt(x, z, feetY) {
 }
 
 function pointHitsObstacle(pt) {
-  if (pt.y <= 0 || pt.y >= 20) return true;
-  if (Math.abs(pt.x) >= ARENA_HALF + 2 || Math.abs(pt.z) >= ARENA_HALF + 2) return true;
+  if (pt.y <= 0 || pt.y >= 160) return true;
+  if (Math.abs(pt.x) >= PLAYABLE_LIMIT + 15 || Math.abs(pt.z) >= PLAYABLE_LIMIT + 15) return true;
   for (const b of obstacles) {
     if (
       pt.x >= b.minX &&
@@ -2903,13 +3092,59 @@ function shoot() {
   else updateHUD();
 }
 
-function damagePlayer(amount) {
-  if (state !== "playing") return;
+function randomRespawnPoint() {
+  const pt = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
+  const x = pt.x * 0.7 + (Math.random() - 0.5) * 28;
+  const z = pt.z * 0.7 + (Math.random() - 0.5) * 28;
+  const y = Math.max(0, getHillHeightAt(x, z));
+  return { x, y, z };
+}
+
+function respawnLocalPlayer() {
+  const sp = randomRespawnPoint();
+  playerPos.set(sp.x, sp.y + PLAYER_EYE_HEIGHT, sp.z);
+  playerVel.set(0, 0, 0);
+  health = MAX_HEALTH;
+  slotAmmo = [WEAPONS[loadout[0]].maxAmmo, WEAPONS[loadout[1]].maxAmmo];
+  ammo = slotAmmo[activeSlot];
+  isReloading = false;
+  isDead = false;
+  isSliding = false;
+  isCrouching = false;
+  isProne = false;
+  respawnTimer = 0;
+  respawnOverlayEl.classList.add("hidden");
+  updateHUD();
+  showToast("RESPAWNED!", false, 1.0);
+}
+
+function damagePlayer(amount, attackerTeam = "") {
+  if (state !== "playing" || isDead) return;
   health = Math.max(0, health - amount);
   damageFlashTimer = 0.3;
   sound.playerHit();
   updateHUD();
-  if (health <= 0) triggerGameOver();
+
+  if (health <= 0) {
+    if (gameMode === "coop" && netMode !== "solo") {
+      // PvP Death: award opposing team a point + 5-second random respawn!
+      isDead = true;
+      isMouseDown = false;
+      isAiming = false;
+      respawnTimer = 5.0;
+      respawnCountdownEl.textContent = "5";
+      respawnOverlayEl.classList.remove("hidden");
+      updateScopeState();
+
+      const scoringTeam = attackerTeam || (myTeam === "red" ? "blue" : "red");
+      if (scoringTeam === "red") redScore += 1;
+      else blueScore += 1;
+      broadcast({ type: "pvpScore", redScore, blueScore });
+      updateCoopUI();
+    } else {
+      triggerGameOver();
+    }
+  }
 }
 
 function damageAnimal(index, amount, isHeadshot, hitPoint, fromRemote = false) {
@@ -3079,7 +3314,7 @@ function resetGame() {
   playerAimPivot.rotation.x = 0;
   updateThirdPersonCamera();
 
-  if (netMode !== "client") {
+  if (netMode !== "client" && gameMode !== "coop") {
     for (let i = 0; i < targetAnimalCount(); i++) {
       spawnAnimal();
     }
@@ -3101,10 +3336,31 @@ function requestLock() {
 function startGame(fromNetwork = false) {
   sound.unlock();
   getCleanName();
+  redScore = 0;
+  blueScore = 0;
+  matchTimeLeft = matchDuration;
+  isDead = false;
+  respawnTimer = 0;
+  respawnOverlayEl.classList.add("hidden");
   if (netMode === "host" && !fromNetwork) {
-    broadcast({ type: "start", wave: 1, score: 0, kills: 0 });
+    broadcast({
+      type: "start",
+      wave: 1,
+      score: 0,
+      kills: 0,
+      roomName,
+      gameMode,
+      matchDuration,
+      matchTimeLeft,
+      redScore: 0,
+      blueScore: 0,
+    });
   }
   resetGame();
+  if (gameMode === "coop") {
+    const sp = randomRespawnPoint();
+    playerPos.set(sp.x, sp.y + PLAYER_EYE_HEIGHT, sp.z);
+  }
   state = "playing";
   startScreenEl.classList.add("hidden");
   pauseScreenEl.classList.add("hidden");
@@ -3112,7 +3368,15 @@ function startGame(fromNetwork = false) {
   hudEl.classList.remove("hidden");
   updateCoopUI();
   requestLock();
-  showToast(netMode === "solo" ? "SURVIVE THE WILD" : "CO-OP HUNT STARTED", false, 1.4);
+  showToast(
+    netMode === "solo"
+      ? "SURVIVE THE WILD"
+      : gameMode === "coop"
+      ? `${myTeam.toUpperCase()} TEAM — FIGHT!`
+      : "STORY CO-OP STARTED",
+    false,
+    1.5
+  );
 }
 
 function resumeGame() {
@@ -3147,8 +3411,22 @@ function triggerGameOver() {
   finalHeadshotsEl.textContent = String(headshots);
   finalAccuracyEl.textContent = `${shotsFired > 0 ? Math.round((shotsHit / shotsFired) * 100) : 0}%`;
 
+  if (gameMode === "coop") {
+    gameoverBadgeEl.textContent = "MATCH COMPLETE";
+    gameoverTitleEl.textContent =
+      redScore > blueScore
+        ? "RED TEAM WINS!"
+        : blueScore > redScore
+        ? "BLUE TEAM WINS!"
+        : "DRAW!";
+  } else {
+    gameoverBadgeEl.textContent = "OUT OF HEALTH";
+    gameoverTitleEl.textContent = "GAME OVER";
+  }
+
   hudEl.classList.add("hidden");
   pauseScreenEl.classList.add("hidden");
+  respawnOverlayEl.classList.add("hidden");
   gameoverScreenEl.classList.remove("hidden");
   isAiming = false;
   updateScopeState();
@@ -3161,7 +3439,24 @@ playBtn.addEventListener("click", () => {
   disconnectCoop();
   startGame(false);
 });
-hostBtn.addEventListener("click", hostCoop);
+hostBtn.addEventListener("click", () => {
+  mpActionsEl.classList.add("hidden");
+  mpJoinRowEl.classList.add("hidden");
+  hostSetupBoxEl.classList.remove("hidden");
+});
+confirmHostBtn.addEventListener("click", () => {
+  hostSetupBoxEl.classList.add("hidden");
+  hostCoop();
+});
+cancelHostBtn.addEventListener("click", () => {
+  hostSetupBoxEl.classList.add("hidden");
+  mpActionsEl.classList.remove("hidden");
+  mpJoinRowEl.classList.remove("hidden");
+});
+lobbyModeCoopBtn.addEventListener("click", () => setLobbyMode("coop"));
+lobbyModeStoryBtn.addEventListener("click", () => setLobbyMode("story"));
+pickTeamRedBtn.addEventListener("click", () => setLocalTeam("red"));
+pickTeamBlueBtn.addEventListener("click", () => setLocalTeam("blue"));
 joinBtn.addEventListener("click", joinCoop);
 lobbyStartBtn.addEventListener("click", () => startGame(false));
 lobbyLeaveBtn.addEventListener("click", disconnectCoop);
@@ -3370,6 +3665,26 @@ const rightVec = new THREE.Vector3();
 const moveVec = new THREE.Vector3();
 
 function updatePlaying(dt) {
+  // Match timer countdown for timed rooms
+  if (netMode !== "solo" && matchDuration > 0) {
+    matchTimeLeft = Math.max(0, matchTimeLeft - dt);
+    matchTimerEl.textContent = formatClock(matchTimeLeft);
+    if (matchTimeLeft <= 0) {
+      triggerGameOver();
+      return;
+    }
+  }
+
+  // Handle 5-second PvP random respawn countdown
+  if (isDead) {
+    respawnTimer -= dt;
+    respawnCountdownEl.textContent = String(Math.max(1, Math.ceil(respawnTimer)));
+    if (respawnTimer <= 0) {
+      respawnLocalPlayer();
+    }
+    return;
+  }
+
   if (fireTimer > 0) fireTimer -= dt;
   if (isMouseDown && fireTimer <= 0 && !isReloading) shoot();
 
@@ -3611,6 +3926,35 @@ function updatePlaying(dt) {
     outer: if (!b.remote) {
       for (let s = 1; s <= 3; s++) {
         probe.copy(prevPos).addScaledVector(seg, s / 3);
+
+        // PvP hit check against opposing team players in Co-op mode
+        if (gameMode === "coop" && netMode !== "solo") {
+          for (const rp of remotePlayers.values()) {
+            if (rp.team === myTeam) continue; // No friendly fire
+            const rx = rp.group.position.x;
+            const ry = rp.group.position.y;
+            const rz = rp.group.position.z;
+            const hDist = Math.hypot(probe.x - rx, probe.y - (ry + 1.68), probe.z - rz);
+            const bXZ = Math.hypot(probe.x - rx, probe.z - rz);
+            if (hDist <= 0.34 || (bXZ <= 0.56 && probe.y >= ry + 0.1 && probe.y <= ry + 1.5)) {
+              const isHead = hDist <= 0.34;
+              const dmg = isHead ? (b.headDamage || 70) : (b.damage || 34);
+              shotsHit += 1;
+              triggerHitmarker(isHead);
+              sound.hit(isHead);
+              spawnBurst(probe.clone(), 0xdc2626, isHead ? 7 : 4, 4.5);
+              broadcast({
+                type: "pvpHit",
+                targetId: rp.id,
+                damage: dmg,
+                attackerTeam: myTeam,
+              });
+              hit = true;
+              break outer;
+            }
+          }
+        }
+
         for (let j = animals.length - 1; j >= 0; j--) {
           const a = animals[j];
           const hc = getAnimalHeadCenter(a);
