@@ -115,6 +115,11 @@
           <span class="medkit-label">MEDKIT [<span id="medkit-key-hint">H</span>]</span>
           <span id="medkit-count" class="medkit-count">2</span>
         </div>
+        <div class="medkit-row">
+          <span class="medkit-icon grenade-icon">●</span>
+          <span class="medkit-label">GRENADE [<span id="grenade-key-hint">G</span>]</span>
+          <span id="grenade-count" class="medkit-count">2</span>
+        </div>
       </div>
 
       <div class="hud-card ammo-card">
@@ -135,6 +140,13 @@
 
   <!-- Start Screen -->
   <div id="start-screen" class="overlay">
+    <!-- On-stage Character Switcher Arrows (Left & Right of the 3D character) -->
+    <div class="lobby-char-nav">
+      <button id="char-prev-btn" class="char-arrow-btn" type="button" title="Previous Character">‹</button>
+      <span id="char-nav-label" class="char-nav-label">BOY</span>
+      <button id="char-next-btn" class="char-arrow-btn" type="button" title="Next Character">›</button>
+    </div>
+
     <div class="panel">
       <div class="badge">3D FOREST SURVIVAL</div>
       <h1 class="title">WILDWOOD</h1>
@@ -151,12 +163,20 @@
         <div class="ctrl"><kbd>C</kbd><span>Slide / Crouch</span></div>
         <div class="ctrl"><kbd>Z</kbd><span>Prone</span></div>
         <div class="ctrl"><kbd>H</kbd><span>Medkit (2)</span></div>
+        <div class="ctrl"><kbd>G</kbd><span>Grenade (2)</span></div>
         <div class="ctrl"><kbd>R</kbd><span>Reload</span></div>
         <div class="ctrl"><kbd>1</kbd><kbd>2</kbd><span>Switch Gun</span></div>
         <div class="ctrl"><kbd>RMB</kbd><span>Zoom / Scope</span></div>
       </div>
 
       <div class="loadout-box">
+        <div class="settings-row" style="margin-bottom:4px;">
+          <span class="loadout-title">CHARACTER</span>
+          <div class="seg-toggle">
+            <button id="char-boy-btn" class="seg-btn active" type="button">BOY</button>
+            <button id="char-girl-btn" class="seg-btn" type="button">GIRL</button>
+          </div>
+        </div>
         <div class="loadout-title">CHOOSE 2 WEAPONS</div>
         <div class="loadout-row">
           <span class="slot-label">SLOT 1</span>

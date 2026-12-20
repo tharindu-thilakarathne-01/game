@@ -122,10 +122,19 @@ const gameoverTitleEl = document.getElementById("gameover-title");
 const killFeedEl = document.getElementById("kill-feed");
 const medkitCountEl = document.getElementById("medkit-count");
 const medkitKeyHintEl = document.getElementById("medkit-key-hint");
+const grenadeCountEl = document.getElementById("grenade-count");
+const grenadeKeyHintEl = document.getElementById("grenade-key-hint");
 
 const MAX_MEDKITS = 2;
 const MEDKIT_HEAL = 50;
 let medkits = MAX_MEDKITS;
+
+const MAX_GRENADES = 2;
+const GRENADE_BLAST_RADIUS = 9.0;
+const GRENADE_MAX_DAMAGE = 130;
+let grenadesCount = MAX_GRENADES;
+let holdingGrenade = false;
+const activeGrenades = []; // { mesh, led, vel, fuse, isLocal, ownerTeam, ownerName, ownerId }
 
 function addKillFeed(killer, victim, isHeadshot) {
   if (!killFeedEl) return;
@@ -156,6 +165,13 @@ const slot1Select = document.getElementById("slot1-select");
 const slot2Select = document.getElementById("slot2-select");
 const slot1PreviewEl = document.getElementById("slot1-preview");
 const slot2PreviewEl = document.getElementById("slot2-preview");
+const charBoyBtn = document.getElementById("char-boy-btn");
+const charGirlBtn = document.getElementById("char-girl-btn");
+const charPrevBtn = document.getElementById("char-prev-btn");
+const charNextBtn = document.getElementById("char-next-btn");
+const charNavLabelEl = document.getElementById("char-nav-label");
+
+let myGender = localStorage.getItem("wildwood_character_gender") === "girl" ? "girl" : "boy";
 
 // Crisp vector weapon preview illustrations (zero external image loading!)
 const WEAPON_SVGS = {
@@ -206,7 +222,12 @@ function updateWeaponPreviews() {
   }
 }
 
-if (slot1Select) slot1Select.addEventListener("change", updateWeaponPreviews);
+if (slot1Select) {
+  slot1Select.addEventListener("change", () => {
+    updateWeaponPreviews();
+    if (typeof syncLoadoutFromUI === "function" && state === "menu") syncLoadoutFromUI();
+  });
+}
 if (slot2Select) slot2Select.addEventListener("change", updateWeaponPreviews);
 updateWeaponPreviews();
 const hudSlot1El = document.getElementById("hud-slot-1");
@@ -242,6 +263,7 @@ const DEFAULT_KEYBINDS = {
   crouch: "KeyC",
   prone: "KeyZ",
   heal: "KeyH",
+  grenade: "KeyG",
   pickup: "KeyF",
   reload: "KeyR",
   slot1: "Digit1",
@@ -257,6 +279,7 @@ const KEYBIND_LABELS = {
   crouch: "Crouch",
   prone: "Prone",
   heal: "Medkit (Heal)",
+  grenade: "Grenade",
   pickup: "Pickup Gun",
   reload: "Reload",
   slot1: "Weapon Slot 1",
@@ -332,6 +355,7 @@ function syncSettingsUI() {
   camTpsBtn.classList.toggle("active", settings.cameraMode === "tps");
   camFpsBtn.classList.toggle("active", settings.cameraMode === "fps");
   if (medkitKeyHintEl) medkitKeyHintEl.textContent = formatKeyCode(settings.keybinds.heal);
+  if (grenadeKeyHintEl) grenadeKeyHintEl.textContent = formatKeyCode(settings.keybinds.grenade);
   renderKeybindsUI();
 }
 
@@ -437,7 +461,35 @@ function updateScopeState() {
   return scoped;
 }
 
+function setHoldingGrenade(on) {
+  holdingGrenade = !!on;
+  weaponGroup.visible = !holdingGrenade;
+  if (typeof heldGrenadeMesh !== "undefined") heldGrenadeMesh.visible = holdingGrenade;
+  if (holdingGrenade) {
+    isAiming = false;
+    isReloading = false;
+    updateScopeState();
+  }
+}
+
+function toggleHoldGrenade() {
+  if (state !== "playing" || isDead) return;
+  if (holdingGrenade) {
+    setHoldingGrenade(false);
+    return;
+  }
+  if (grenadesCount <= 0) {
+    showToast("NO GRENADES LEFT", false, 0.9);
+    return;
+  }
+  setHoldingGrenade(true);
+  showToast("GRENADE READY — [LMB] THROW", false, 1.1);
+}
+
 function switchWeaponSlot(slotIdx) {
+  if (holdingGrenade) {
+    setHoldingGrenade(false);
+  }
   if (slotIdx === activeSlot && !isReloading) return;
   slotAmmo[activeSlot] = ammo;
   activeSlot = slotIdx;
@@ -589,8 +641,19 @@ const camera = new THREE.PerspectiveCamera(
 camera.rotation.order = "YXZ";
 scene.add(camera);
 
-// Very subtle bloom so sunlight & muzzle flash feel natural, NOT neon/robotic
-const composer = new EffectComposer(renderer);
+// Multisampled HDR render target so anti-aliasing works through EffectComposer (eliminates jagged/pixelated edges!)
+const pixelRatio = Math.min(window.devicePixelRatio, 2);
+const composerTarget = new THREE.WebGLRenderTarget(
+  window.innerWidth * pixelRatio,
+  window.innerHeight * pixelRatio,
+  {
+    type: THREE.HalfFloatType,
+    samples: 4,
+  }
+);
+const composer = new EffectComposer(renderer, composerTarget);
+composer.setPixelRatio(pixelRatio);
+composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(
   new UnrealBloomPass(
@@ -608,6 +671,9 @@ composer.addPass(new OutputPass());
 function configureTex(tex, repeatX, repeatY, isColor = true) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = maxAnisotropy;
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -847,13 +913,66 @@ sunLight.shadow.camera.top = shadowBound;
 sunLight.shadow.camera.bottom = -shadowBound;
 sunLight.shadow.bias = -0.0004;
 sunLight.shadow.normalBias = 0.025;
+sunLight.shadow.radius = 2.6;
 scene.add(sunLight);
 
 const bounceLight = new THREE.DirectionalLight(0xb2d8b4, 0.38);
 bounceLight.position.set(-28, 12, -26);
 scene.add(bounceLight);
 
-// Falling Christmas Snow (hima watenna!)
+function applyTimeOfDay(hour = new Date().getHours()) {
+  const h = Number(hour);
+  const skyU = skyMat.uniforms;
+  if (h >= 6 && h < 17) {
+    // Crisp Winter Morning / Daytime
+    skyU.topColor.value.setHex(0x2d4a6e);
+    skyU.midColor.value.setHex(0x7c9cb8);
+    skyU.horizonColor.value.setHex(0xe6eff7);
+    skyU.sunColor.value.setHex(0xfff4e0);
+    scene.background = new THREE.Color(0xaecbe0);
+    scene.fog.color.setHex(0xc4d8d8);
+    hemiLight.color.setHex(0xeef6ff);
+    hemiLight.groundColor.setHex(0x7c93a8);
+    hemiLight.intensity = 1.05;
+    sunLight.color.setHex(0xfff7ea);
+    sunLight.intensity = 1.45;
+    renderer.toneMappingExposure = 1.04;
+  } else if (h >= 17 && h < 19) {
+    // Golden Winter Sunset / Dusk
+    skyU.topColor.value.setHex(0x283254);
+    skyU.midColor.value.setHex(0x7c5a78);
+    skyU.horizonColor.value.setHex(0xf5b895);
+    skyU.sunColor.value.setHex(0xffb870);
+    scene.background = new THREE.Color(0x6e556e);
+    scene.fog.color.setHex(0x9c8288);
+    hemiLight.color.setHex(0xffdfc8);
+    hemiLight.groundColor.setHex(0x4a455a);
+    hemiLight.intensity = 0.72;
+    sunLight.color.setHex(0xffa96b);
+    sunLight.intensity = 0.95;
+    renderer.toneMappingExposure = 0.96;
+  } else {
+    // Cozy Christmas Winter Night (moonlight + glowing cabins, campfire & Christmas tree!)
+    skyU.topColor.value.setHex(0x050a14);
+    skyU.midColor.value.setHex(0x0f1b2e);
+    skyU.horizonColor.value.setHex(0x1e2e45);
+    skyU.sunColor.value.setHex(0xc8ddff);
+    scene.background = new THREE.Color(0x0b1422);
+    scene.fog.color.setHex(0x132033);
+    hemiLight.color.setHex(0x52739e);
+    hemiLight.groundColor.setHex(0x182436);
+    hemiLight.intensity = 0.48;
+    sunLight.color.setHex(0xaec8ff);
+    sunLight.intensity = 0.42;
+    renderer.toneMappingExposure = 0.88;
+  }
+}
+
+// Apply player's own local time right on load!
+applyTimeOfDay(new Date().getHours());
+
+// =============================================================================
+// FALLING CHRISTMAS SNOW
 const moteCount = 950;
 const motePositions = new Float32Array(moteCount * 3);
 const snowSpeeds = new Float32Array(moteCount);
@@ -867,7 +986,7 @@ const moteGeo = new THREE.BufferGeometry();
 moteGeo.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
 const dustMotes = new THREE.Points(
   moteGeo,
-  new THREE.PointsMaterial({ color: 0xffffff, size: 0.34, transparent: true, opacity: 0.9, depthWrite: false })
+  new THREE.PointsMaterial({ color: 0xffffff, size: 0.22, transparent: true, opacity: 0.85, depthWrite: false })
 );
 scene.add(dustMotes);
 
@@ -949,7 +1068,7 @@ function addPineTree(x, z, scale = 1.0, addCollider = true) {
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i];
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(l.r * scale, l.h * scale, 9),
+      new THREE.ConeGeometry(l.r * scale, l.h * scale, 16),
       leafMats[(i + Math.floor(Math.random() * 2)) % leafMats.length]
     );
     cone.position.y = l.y * scale;
@@ -1427,11 +1546,14 @@ function addFortTower(x, z, w = 5.4, h = 5.2) {
   const pillarGeo = new THREE.BoxGeometry(0.55, h + 1.35, 0.55);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
+      const px = sx * (w / 2 - 0.1);
+      const pz = sz * (w / 2 - 0.1);
       const p = new THREE.Mesh(pillarGeo, stoneWallMat);
-      p.position.set(sx * (w / 2 - 0.1), (h + 1.35) / 2, sz * (w / 2 - 0.1));
+      p.position.set(px, (h + 1.35) / 2, pz);
       p.castShadow = true;
       p.receiveShadow = true;
       fort.add(p);
+      registerBoxCollider(x + px, z + pz, 0.62, h + 1.4, 0.62, 0);
     }
   }
 
@@ -1442,17 +1564,19 @@ function addFortTower(x, z, w = 5.4, h = 5.2) {
   deck.castShadow = true;
   fort.add(deck);
 
-  // Low chest-high rooftop parapet walls for sniper cover (leave front open for ladder!)
+  // Low chest-high rooftop parapet walls with SOLID COLLIDERS (leave front open for ladder!)
   const paraH = 1.05;
   const backPara = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, paraH, 0.28), stoneWallMat);
   backPara.position.set(0, h + paraH / 2 + 0.1, -w / 2 + 0.14);
   backPara.castShadow = true;
   fort.add(backPara);
+  registerBoxCollider(x, z - w / 2 + 0.14, w + 0.2, paraH, 0.34, h + 0.1);
   for (const sx of [-1, 1]) {
     const sidePara = new THREE.Mesh(new THREE.BoxGeometry(0.28, paraH, w), stoneWallMat);
     sidePara.position.set(sx * (w / 2 - 0.14), h + paraH / 2 + 0.1, 0);
     sidePara.castShadow = true;
     fort.add(sidePara);
+    registerBoxCollider(x + sx * (w / 2 - 0.14), z, 0.34, paraH, w, h + 0.1);
   }
 
   // Front wooden ladder (inimaga) reaching from ground to rooftop!
@@ -1485,7 +1609,7 @@ function addStonePillar(x, z, r = 0.95, h = 7.4) {
   base.receiveShadow = true;
   g.add(base);
 
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r, h, 10), stoneWallMat);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r, h, 20), stoneWallMat);
   shaft.position.y = 0.65 + h / 2;
   shaft.castShadow = true;
   shaft.receiveShadow = true;
@@ -1638,18 +1762,18 @@ function buildMountainRange() {
     mtn.rotation.y = Math.random() * Math.PI * 2;
 
     // Lower forested slope
-    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h * 0.72, 9), i % 2 === 0 ? mtnRockMat : mtnForestMat);
+    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h * 0.72, 16), i % 2 === 0 ? mtnRockMat : mtnForestMat);
     base.position.y = h * 0.36;
     mtn.add(base);
 
     // Upper rocky peak
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(r * 0.62, h * 0.62, 8), mtnRockMat);
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(r * 0.62, h * 0.62, 14), mtnRockMat);
     peak.position.y = h * 0.68;
     mtn.add(peak);
 
     // Crisp snow cap on taller mountains
     if (h > 62) {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.27, h * 0.28, 8), snowMat);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.27, h * 0.28, 14), snowMat);
       cap.position.y = h * 0.87;
       mtn.add(cap);
     }
@@ -1969,6 +2093,7 @@ function buildForestWorld() {
       top.castShadow = true;
       top.receiveShadow = true;
       scene.add(top);
+      registerBoxCollider(x + (w * 0.08), z - (d * 0.06), w * 0.68, h * 0.65, d * 0.68, h);
     }
   };
 
@@ -2018,12 +2143,12 @@ function buildForestWorld() {
   addFortTower(-36, -4, 5.4, 5.2);   // West River Fort
   addFortTower(8, 36, 5.4, 5.0);     // South Bridge Fort
 
-  // Tall Stone & Timber Pillars (kulunu) around the valley
+  // Tall Stone & Timber Pillars (kulunu) around the valley (kept clear of bridges!)
   addStonePillar(-4, 10, 0.95, 7.2);
   addStonePillar(16, 14, 0.9, 6.8);
-  addStonePillar(-26, -24, 1.05, 8.2);
+  addStonePillar(-26, -38, 1.05, 8.2);
   addStonePillar(26, -28, 1.0, 7.8);
-  addStonePillar(-26, 28, 1.0, 7.6);
+  addStonePillar(-26, 38, 1.0, 7.6);
   addStonePillar(44, -18, 1.05, 8.4);
   addStonePillar(-48, -32, 1.05, 8.0);
   addStonePillar(50, 36, 1.0, 7.8);
@@ -2138,6 +2263,9 @@ const rightBoot = new THREE.Mesh(bootGeo, bootMat);
 rightBoot.position.set(0, -0.71, -0.04);
 rightBoot.castShadow = true;
 rightLegPivot.add(rightBoot);
+const rightKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
+rightKnee.position.set(0, -0.38, -0.11);
+rightLegPivot.add(rightKnee);
 
 // Shared stylized hoodie character builder (matching sleek minimalist hoodie + messy hair look!)
 function makeFleeceBumpTexture() {
@@ -2164,6 +2292,8 @@ const smoothFaceMat = new THREE.MeshStandardMaterial({ color: 0xe6e0da, roughnes
 const cordMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d4, roughness: 0.7 });
 
 function buildMessyHair(headGroup) {
+  const boyHair = new THREE.Group();
+  boyHair.name = "boyHair";
   // Inner full hair cap covering back, top & sides (leaves smooth minimalist face clear!)
   const baseCap = new THREE.Mesh(
     new THREE.SphereGeometry(0.208, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
@@ -2172,24 +2302,20 @@ function buildMessyHair(headGroup) {
   baseCap.position.set(0, 0.015, 0.02);
   baseCap.rotation.x = 0.25;
   baseCap.castShadow = true;
-  headGroup.add(baseCap);
+  boyHair.add(baseCap);
 
   // Layered spiky/swept messy hair tufts matching the reference silhouette
   const tufts = [
-    // Forehead fringe
     { x: -0.1, y: 0.14, z: -0.15, rx: -0.6, ry: 0.2, rz: 0.35, s: [0.06, 0.12, 0.08] },
     { x: -0.02, y: 0.155, z: -0.16, rx: -0.55, ry: 0.0, rz: 0.1, s: [0.065, 0.13, 0.08] },
     { x: 0.07, y: 0.145, z: -0.15, rx: -0.6, ry: -0.25, rz: -0.25, s: [0.06, 0.12, 0.08] },
-    // Crown volume
     { x: -0.08, y: 0.21, z: -0.02, rx: 0.2, ry: 0.2, rz: 0.5, s: [0.075, 0.14, 0.09] },
     { x: 0.0, y: 0.225, z: 0.01, rx: 0.28, ry: 0.0, rz: -0.08, s: [0.085, 0.15, 0.1] },
     { x: 0.09, y: 0.205, z: -0.01, rx: 0.22, ry: -0.2, rz: -0.45, s: [0.075, 0.14, 0.09] },
-    // Left & right side locks
     { x: -0.185, y: 0.07, z: -0.02, rx: 0.15, ry: 0.2, rz: 1.05, s: [0.055, 0.13, 0.09] },
     { x: -0.175, y: 0.02, z: 0.06, rx: 0.35, ry: 0.3, rz: 1.2, s: [0.05, 0.12, 0.08] },
     { x: 0.185, y: 0.07, z: -0.02, rx: 0.15, ry: -0.2, rz: -1.05, s: [0.055, 0.13, 0.09] },
     { x: 0.175, y: 0.02, z: 0.06, rx: 0.35, ry: -0.3, rz: -1.2, s: [0.05, 0.12, 0.08] },
-    // Back shaggy layers
     { x: -0.09, y: 0.04, z: 0.17, rx: 1.1, ry: -0.2, rz: 0.2, s: [0.07, 0.14, 0.09] },
     { x: 0.0, y: 0.06, z: 0.19, rx: 1.15, ry: 0.0, rz: 0.0, s: [0.08, 0.15, 0.09] },
     { x: 0.09, y: 0.04, z: 0.17, rx: 1.1, ry: 0.2, rz: -0.2, s: [0.07, 0.14, 0.09] },
@@ -2202,7 +2328,71 @@ function buildMessyHair(headGroup) {
     m.position.set(t.x, t.y, t.z);
     m.rotation.set(t.rx, t.ry, t.rz);
     m.castShadow = true;
-    headGroup.add(m);
+    boyHair.add(m);
+  }
+  headGroup.add(boyHair);
+
+  // Stylish Girl Hair: smooth rounded top + soft swept bangs + long flowing side locks + bouncy ponytail + scrunchie!
+  const girlHairMat = new THREE.MeshStandardMaterial({ color: 0x2c1e18, roughness: 0.72, metalness: 0.08 });
+  const girlHair = new THREE.Group();
+  girlHair.name = "girlHair";
+  girlHair.visible = false;
+
+  const gCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.212, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.64),
+    girlHairMat
+  );
+  gCap.position.set(0, 0.015, 0.02);
+  gCap.rotation.x = 0.22;
+  gCap.castShadow = true;
+  girlHair.add(gCap);
+
+  // Soft side-framing flowing hair locks
+  for (const sx of [-1, 1]) {
+    const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.3, 8, 12), girlHairMat);
+    sideLock.position.set(sx * 0.175, -0.09, -0.03);
+    sideLock.rotation.z = sx * 0.1;
+    sideLock.castShadow = true;
+    girlHair.add(sideLock);
+
+    // Swept curtain bangs
+    const bang = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), girlHairMat);
+    bang.scale.set(1.25, 0.72, 0.65);
+    bang.position.set(sx * 0.08, 0.145, -0.155);
+    bang.rotation.z = sx * -0.35;
+    girlHair.add(bang);
+  }
+
+  // Festive red/rose hair tie scrunchie + bouncy ponytail flowing down back
+  const tie = new THREE.Mesh(
+    new THREE.TorusGeometry(0.068, 0.026, 8, 16),
+    new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.6 })
+  );
+  tie.position.set(0, 0.09, 0.2);
+  girlHair.add(tie);
+
+  const pony = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.34, 10, 14), girlHairMat);
+  pony.position.set(0, -0.07, 0.28);
+  pony.rotation.x = 0.34;
+  pony.castShadow = true;
+  girlHair.add(pony);
+
+  headGroup.add(girlHair);
+  return { boyHair, girlHair };
+}
+
+function applyCharacterGender(torsoGroup, headGroup, hoodieMat, trimMat, gender) {
+  const isGirl = gender === "girl";
+  const bHair = headGroup.getObjectByName("boyHair");
+  const gHair = headGroup.getObjectByName("girlHair");
+  if (bHair) bHair.visible = !isGirl;
+  if (gHair) gHair.visible = isGirl;
+
+  // Distinct cozy winter hoodie palette & silhouette proportion
+  if (hoodieMat) hoodieMat.color.setHex(isGirl ? 0x9e5866 : 0x3b4248);
+  if (trimMat) trimMat.color.setHex(isGirl ? 0x7c414d : 0x2d3338);
+  if (torsoGroup) {
+    torsoGroup.scale.set(isGirl ? 0.89 : 1.0, isGirl ? 0.96 : 1.0, isGirl ? 0.9 : 1.0);
   }
 }
 
@@ -2303,6 +2493,21 @@ torsoGroup.add(playerHeadGroup);
 
 buildHoodieTorsoAndHead(torsoGroup, playerHeadGroup, playerHoodieMat, playerTrimMat);
 
+function setLocalGender(gender) {
+  myGender = gender === "girl" ? "girl" : "boy";
+  localStorage.setItem("wildwood_character_gender", myGender);
+  if (charBoyBtn) charBoyBtn.classList.toggle("active", myGender === "boy");
+  if (charGirlBtn) charGirlBtn.classList.toggle("active", myGender === "girl");
+  if (charNavLabelEl) charNavLabelEl.textContent = myGender.toUpperCase();
+  applyCharacterGender(torsoGroup, playerHeadGroup, playerHoodieMat, playerTrimMat, myGender);
+}
+
+if (charBoyBtn) charBoyBtn.addEventListener("click", () => setLocalGender("boy"));
+if (charGirlBtn) charGirlBtn.addEventListener("click", () => setLocalGender("girl"));
+if (charPrevBtn) charPrevBtn.addEventListener("click", () => setLocalGender(myGender === "boy" ? "girl" : "boy"));
+if (charNextBtn) charNextBtn.addEventListener("click", () => setLocalGender(myGender === "boy" ? "girl" : "boy"));
+setLocalGender(myGender);
+
 // Arms: rounded hoodie sleeves, ribbed cuffs & smooth hands holding weapon
 const playerAimPivot = new THREE.Group();
 playerAimPivot.position.set(0, 0.56, 0);
@@ -2347,6 +2552,24 @@ const gunBasePos = new THREE.Vector3(0.28, -0.05, -0.44);
 weaponGroup.position.copy(gunBasePos);
 weaponGroup.scale.setScalar(1.12);
 playerAimPivot.add(weaponGroup);
+
+// Held frag grenade mesh shown in hand when player presses [G]
+const heldGrenadeMesh = new THREE.Group();
+const hgBody = new THREE.Mesh(
+  new THREE.SphereGeometry(0.11, 12, 10),
+  new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.65 })
+);
+hgBody.scale.set(1, 1.25, 1);
+heldGrenadeMesh.add(hgBody);
+const hgBand = new THREE.Mesh(
+  new THREE.TorusGeometry(0.11, 0.018, 6, 14),
+  new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+);
+hgBand.rotation.x = Math.PI / 2;
+heldGrenadeMesh.add(hgBand);
+heldGrenadeMesh.position.set(0.28, -0.04, -0.48);
+heldGrenadeMesh.visible = false;
+playerAimPivot.add(heldGrenadeMesh);
 
 const steelMat = new THREE.MeshStandardMaterial({ color: 0x2a2f33, roughness: 0.38, metalness: 0.85 });
 const walnutMat = new THREE.MeshStandardMaterial({ color: 0x623b20, roughness: 0.72, metalness: 0.05 });
@@ -2543,6 +2766,7 @@ let gameMode = "story"; // "story" (vs animals) | "coop" (Red vs Blue PvP)
 let myTeam = "red";     // "red" | "blue"
 let matchDuration = 180; // seconds (0 = unlimited)
 let matchTimeLeft = 180;
+let roomHour = new Date().getHours(); // Host's local time drives Day / Sunset / Night for everyone!
 let redScore = 0;
 let blueScore = 0;
 let isDead = false;
@@ -2611,7 +2835,7 @@ function setLobbyMode(mode) {
     applyRemoteTeamAppearance(rp, rp.team);
   }
   if (netMode === "host") {
-    broadcast({ type: "roomMeta", roomName, gameMode, matchDuration });
+    broadcast({ type: "roomMeta", roomName, gameMode, matchDuration, roomHour });
   }
   updateCoopUI();
 }
@@ -2619,8 +2843,8 @@ function setLobbyMode(mode) {
 function applyRemoteTeamAppearance(rp, team) {
   rp.team = team === "blue" ? "blue" : "red";
   const isBlue = rp.team === "blue";
-  if (rp.jMat) rp.jMat.color.setHex(isBlue ? 0x2563eb : 0xdc2626);
-  if (rp.cMat) rp.cMat.color.setHex(isBlue ? 0x1d4ed8 : 0xb91c1c);
+  // Preserve each player's chosen Boy/Girl hoodie look across team switches!
+  applyCharacterGender(rp.torsoGroup, rp.headGroup, rp.jMat, rp.cMat, rp.gender || "boy");
   if (rp.tag) rp.group.remove(rp.tag);
 
   // Strict PvP stealth: NEVER display nameplates or health bars on enemy team players!
@@ -2797,10 +3021,12 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   const rp = {
     id,
     name,
+    gender: "boy",
     team: colorIdx % 2 === 0 ? "red" : "blue",
     group,
     jMat,
     cMat,
+    headGroup,
     torsoGroup: torso,
     leftLeg: leftLegPivot,
     rightLeg: rightLegPivot,
@@ -2897,6 +3123,8 @@ function hostCoop() {
   gameMode = roomModeSelect.value === "story" ? "story" : "coop";
   matchDuration = Number(roomTimeSelect.value || 180);
   matchTimeLeft = matchDuration;
+  roomHour = new Date().getHours();
+  applyTimeOfDay(roomHour);
   myTeam = "red";
   roomCode = generateRoomCode();
   netMode = "host";
@@ -2917,10 +3145,10 @@ function hostCoop() {
     const colorIdx = clientConns.size - 1;
 
     conn.on("open", () => {
-      conn.send({ type: "roomMeta", roomName, gameMode, matchDuration });
+      conn.send({ type: "roomMeta", roomName, gameMode, matchDuration, roomHour });
       updateCoopUI();
       if (state === "playing") {
-        conn.send({ type: "start", wave, score, kills, roomName, gameMode, matchDuration, matchTimeLeft, redScore, blueScore });
+        conn.send({ type: "start", wave, score, kills, roomName, gameMode, matchDuration, matchTimeLeft, roomHour, redScore, blueScore });
       }
     });
 
@@ -2992,6 +3220,10 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
     gameMode = data.gameMode === "coop" ? "coop" : "story";
     matchDuration = Number(data.matchDuration ?? 180);
     matchTimeLeft = matchDuration;
+    if (typeof data.roomHour === "number") {
+      roomHour = data.roomHour;
+      applyTimeOfDay(roomHour);
+    }
     updateCoopUI();
     return;
   }
@@ -3038,6 +3270,18 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
       rp.dead = true;
       rp.fallAngle = 0.05;
     }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "grenadeThrow") {
+    const origin = new THREE.Vector3(data.ox, data.oy, data.oz);
+    const vel = new THREE.Vector3(data.vx, data.vy, data.vz);
+    spawnGrenadeObj(origin, vel, false, data.ownerTeam || "", data.ownerName || "Ranger", data.ownerId || "");
     if (netMode === "host") {
       for (const [cid, c] of clientConns) {
         if (cid !== senderId && c.open) c.send(data);
@@ -3140,6 +3384,10 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
     if (data.roomName) roomName = data.roomName;
     if (data.gameMode) gameMode = data.gameMode;
     if (typeof data.matchDuration === "number") matchDuration = data.matchDuration;
+    if (typeof data.roomHour === "number") {
+      roomHour = data.roomHour;
+      applyTimeOfDay(roomHour);
+    }
     matchTimeLeft = typeof data.matchTimeLeft === "number" ? data.matchTimeLeft : matchDuration;
     redScore = data.redScore || 0;
     blueScore = data.blueScore || 0;
@@ -3165,6 +3413,13 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
     rp.sprinting = !!data.sprinting;
     rp.grounded = !!data.grounded;
     rp.dead = !!data.dead;
+    if (data.gender && data.gender !== rp.gender) {
+      rp.gender = data.gender === "girl" ? "girl" : "boy";
+      applyCharacterGender(rp.torsoGroup, rp.headGroup, rp.jMat, rp.cMat, rp.gender);
+    }
+    if (data.team && data.team !== rp.team) {
+      applyRemoteTeamAppearance(rp, data.team);
+    }
     if (netMode === "host") {
       // Relay to other clients
       for (const [cid, c] of clientConns) {
@@ -3319,6 +3574,13 @@ function updateHUD() {
   }
   if (medkitKeyHintEl) {
     medkitKeyHintEl.textContent = formatKeyCode(settings.keybinds.heal);
+  }
+  if (grenadeCountEl) {
+    grenadeCountEl.textContent = String(grenadesCount);
+    grenadeCountEl.classList.toggle("empty", grenadesCount <= 0);
+  }
+  if (grenadeKeyHintEl) {
+    grenadeKeyHintEl.textContent = formatKeyCode(settings.keybinds.grenade);
   }
 }
 
@@ -3657,6 +3919,7 @@ function spawnBurst(pos, colorHex, count = 8, speed = 4.5, gravity = 14) {
 // COMBAT ACTIONS
 // =============================================================================
 function startReload() {
+  if (holdingGrenade) return;
   const w = getActiveWeapon();
   if (isReloading || ammo === w.maxAmmo) return;
   isReloading = true;
@@ -3786,6 +4049,123 @@ function randomRespawnPoint() {
   return { x, y, z };
 }
 
+function spawnGrenadeObj(origin, vel, isLocal, ownerTeam, ownerName, ownerId) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.65 })
+  );
+  body.scale.set(1, 1.25, 1);
+  body.castShadow = true;
+  g.add(body);
+
+  const band = new THREE.Mesh(
+    new THREE.TorusGeometry(0.16, 0.025, 6, 14),
+    new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+  );
+  band.rotation.x = Math.PI / 2;
+  g.add(band);
+
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  led.position.set(0, 0.2, 0);
+  g.add(led);
+
+  g.position.copy(origin);
+  scene.add(g);
+  activeGrenades.push({
+    mesh: g,
+    led,
+    vel: vel.clone(),
+    fuse: 2.2,
+    isLocal,
+    ownerTeam,
+    ownerName,
+    ownerId,
+  });
+}
+
+function throwGrenade() {
+  if (state !== "playing" || isDead) return;
+  if (grenadesCount <= 0) {
+    showToast("NO GRENADES LEFT", false, 0.9);
+    return;
+  }
+  grenadesCount -= 1;
+  setHoldingGrenade(false); // Auto-switch back to gun right after throwing!
+  updateHUD();
+
+  const lookDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+  const origin = new THREE.Vector3(playerPos.x, playerPos.y + 0.15, playerPos.z).addScaledVector(lookDir, 0.85);
+  const vel = lookDir.multiplyScalar(23).add(new THREE.Vector3(0, 5.8, 0));
+
+  sound._noise(0.12, 0.1, 1200, "bandpass");
+  spawnGrenadeObj(origin, vel, true, myTeam, myName, peer ? peer.id : "host");
+
+  if (netMode !== "solo") {
+    broadcast({
+      type: "grenadeThrow",
+      ox: origin.x,
+      oy: origin.y,
+      oz: origin.z,
+      vx: vel.x,
+      vy: vel.y,
+      vz: vel.z,
+      ownerTeam: myTeam,
+      ownerName: myName,
+      ownerId: peer ? peer.id : "host",
+    });
+  }
+}
+
+function detonateGrenade(gr) {
+  const pos = gr.mesh.position.clone();
+  // Big punchy explosion VFX + boom audio
+  spawnBurst(pos, 0xff6b00, 18, 9.5, 10);
+  spawnBurst(pos, 0xffe066, 12, 7.5, 6);
+  spawnBurst(pos, 0x4b5563, 12, 5.2, -1.2);
+  sound._tone("sine", 95, 22, 0.42, 0.34);
+  sound._noise(0.42, 0.32, 620, "lowpass");
+
+  // Only the thrower calculates splash damage to avoid duplicate hits in Co-op!
+  if (gr.isLocal) {
+    // Damage wild animals in blast radius
+    for (let j = animals.length - 1; j >= 0; j--) {
+      const a = animals[j];
+      const d = Math.hypot(a.root.position.x - pos.x, a.root.position.z - pos.z);
+      if (d <= GRENADE_BLAST_RADIUS) {
+        const falloff = 1 - d / GRENADE_BLAST_RADIUS;
+        const dmg = Math.round(GRENADE_MAX_DAMAGE * Math.max(0.25, falloff));
+        damageAnimal(j, dmg, false, a.root.position.clone().add(new THREE.Vector3(0, 0.8, 0)));
+      }
+    }
+
+    // Damage enemy team players in Co-op PvP (strictly NO friendly fire!)
+    if (gameMode === "coop" && netMode !== "solo") {
+      for (const rp of remotePlayers.values()) {
+        if (rp.team === myTeam || rp.dead) continue;
+        const d = Math.hypot(rp.group.position.x - pos.x, rp.group.position.z - pos.z);
+        if (d <= GRENADE_BLAST_RADIUS) {
+          const falloff = 1 - d / GRENADE_BLAST_RADIUS;
+          const dmg = Math.round(GRENADE_MAX_DAMAGE * Math.max(0.3, falloff));
+          triggerHitmarker(false);
+          broadcast({
+            type: "pvpHit",
+            targetId: rp.id,
+            damage: dmg,
+            attackerTeam: myTeam,
+            attackerId: peer ? peer.id : "host",
+            attackerName: myName,
+            isHeadshot: false,
+          });
+        }
+      }
+    }
+  }
+}
+
 function useMedkit() {
   if (state !== "playing" || isDead) return;
   if (medkits <= 0) {
@@ -3810,9 +4190,11 @@ function respawnLocalPlayer() {
   playerVel.set(0, 0, 0);
   health = MAX_HEALTH;
   medkits = MAX_MEDKITS;
+  grenadesCount = MAX_GRENADES;
   slotAmmo = [WEAPONS[loadout[0]].maxAmmo, WEAPONS[loadout[1]].maxAmmo];
   ammo = slotAmmo[activeSlot];
   isReloading = false;
+  setHoldingGrenade(false);
   isDead = false;
   isSliding = false;
   isCrouching = false;
@@ -4010,6 +4392,9 @@ function clearEntities() {
 
   for (const dg of droppedGuns) scene.remove(dg.mesh);
   droppedGuns.length = 0;
+
+  for (const gr of activeGrenades) scene.remove(gr.mesh);
+  activeGrenades.length = 0;
 }
 
 function resetGame() {
@@ -4023,6 +4408,7 @@ function resetGame() {
   wave = 1;
   health = MAX_HEALTH;
   medkits = MAX_MEDKITS;
+  grenadesCount = MAX_GRENADES;
   syncLoadoutFromUI();
   ammo = slotAmmo[0];
   isAiming = false;
@@ -4077,6 +4463,12 @@ function requestLock() {
 function startGame(fromNetwork = false) {
   sound.unlock();
   getCleanName();
+  // Restore full snowy Christmas world when leaving the 3D Studio Lobby
+  scene.background = winterBg;
+  scene.fog = winterFog;
+  lobbyStage.visible = false;
+  dustMotes.visible = true;
+  playerRig.rotation.set(0, 0, 0);
   redScore = 0;
   blueScore = 0;
   matchTimeLeft = matchDuration;
@@ -4356,6 +4748,10 @@ document.addEventListener("mousedown", (e) => {
     return;
   }
   sound.unlock();
+  if (holdingGrenade) {
+    throwGrenade();
+    return;
+  }
   isMouseDown = true;
   shoot();
 });
@@ -4410,6 +4806,7 @@ document.addEventListener("keydown", (e) => {
     if (e.code === kb.slot2) switchWeaponSlot(1);
     if (e.code === kb.reload) startReload();
     if (e.code === kb.heal && !e.repeat) useMedkit();
+    if (e.code === kb.grenade && !e.repeat) toggleHoldGrenade();
     if (e.code === kb.pickup && !e.repeat) tryPickupDroppedGun();
     if (e.code === kb.prone && !e.repeat) {
       isSliding = false;
@@ -4453,9 +4850,12 @@ document.addEventListener("keyup", (e) => {
 });
 
 window.addEventListener("resize", () => {
+  const pr = Math.min(window.devicePixelRatio, 2);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pr);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setPixelRatio(pr);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
 
@@ -4489,6 +4889,7 @@ function updatePlaying(dt) {
           type: "playerState",
           id: peer ? peer.id : "host",
           name: myName,
+          team: myTeam,
           x: Number(playerPos.x.toFixed(2)),
           y: Number(Math.max(0, getHillHeightAt(playerPos.x, playerPos.z)).toFixed(2)),
           z: Number(playerPos.z.toFixed(2)),
@@ -4851,6 +5252,8 @@ function updatePlaying(dt) {
         type: "playerState",
         id: peer ? peer.id : "host",
         name: myName,
+        gender: myGender,
+        team: myTeam,
         x: Number(playerPos.x.toFixed(2)),
         y: Number(feetY.toFixed(2)),
         z: Number(playerPos.z.toFixed(2)),
@@ -4878,7 +5281,7 @@ function updatePlaying(dt) {
     }
     rp.fallAngle = 0;
     rp.group.rotation.x = 0;
-    if (rp.tag) rp.tag.visible = true;
+    if (rp.tag) rp.tag.visible = gameMode !== "coop" || rp.team === myTeam;
     rp.aimPivot.rotation.x = rp.pitch * 0.85;
     rp.torsoGroup.position.y = rp.crouch ? 0.5 : 0.82;
     rp.torsoGroup.rotation.x = rp.crouch ? 0.2 : 0;
@@ -5087,6 +5490,41 @@ function updateVFX(dt) {
     }
   }
 
+  // Update thrown frag grenades (arc physics, bounce, blinking fuse & explosion!)
+  for (let i = activeGrenades.length - 1; i >= 0; i--) {
+    const gr = activeGrenades[i];
+    gr.fuse -= dt;
+    gr.vel.y -= GRAVITY * 0.85 * dt;
+    const prev = gr.mesh.position.clone();
+    gr.mesh.position.addScaledVector(gr.vel, dt);
+    gr.mesh.rotation.x += dt * 7;
+    gr.mesh.rotation.z += dt * 5;
+
+    // Ground & hill bounce
+    const groundY = Math.max(0.16, getHillHeightAt(gr.mesh.position.x, gr.mesh.position.z) + 0.16);
+    if (gr.mesh.position.y < groundY) {
+      gr.mesh.position.y = groundY;
+      gr.vel.y = Math.abs(gr.vel.y) * 0.42;
+      gr.vel.x *= 0.68;
+      gr.vel.z *= 0.68;
+    } else if (pointHitsObstacle(gr.mesh.position)) {
+      gr.mesh.position.copy(prev);
+      gr.vel.x *= -0.45;
+      gr.vel.z *= -0.45;
+      gr.vel.y *= 0.5;
+    }
+
+    // Blink red LED faster near detonation
+    const blinkFreq = gr.fuse < 0.7 ? 24 : 8;
+    gr.led.visible = Math.sin(gr.fuse * blinkFreq) > 0;
+
+    if (gr.fuse <= 0) {
+      detonateGrenade(gr);
+      scene.remove(gr.mesh);
+      activeGrenades.splice(i, 1);
+    }
+  }
+
   // Update dropped guns (gentle spin + 20-second expiration + nearby [F] prompt)
   for (let i = droppedGuns.length - 1; i >= 0; i--) {
     const dg = droppedGuns[i];
@@ -5126,10 +5564,148 @@ function updateVFX(dt) {
   posAttr.needsUpdate = true;
 }
 
+// =============================================================================
+// DEDICATED 3D STUDIO LOBBY STAGE (isolated from map — zero map clutter!)
+// =============================================================================
+const LOBBY_ORIGIN = new THREE.Vector3(0, 400, 0);
+const lobbyStage = new THREE.Group();
+lobbyStage.position.copy(LOBBY_ORIGIN);
+scene.add(lobbyStage);
+
+// Hide dark cyclorama wall so the live snowy Christmas valley cinematic flyover shines behind the character!
+const studioWall = new THREE.Group();
+lobbyStage.add(studioWall);
+
+// Sleek circular glowing character pedestal
+const pedestalBase = new THREE.Mesh(
+  new THREE.CylinderGeometry(1.55, 1.85, 0.24, 48),
+  new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.65 })
+);
+pedestalBase.position.y = -0.12;
+pedestalBase.receiveShadow = true;
+lobbyStage.add(pedestalBase);
+
+const pedestalRing = new THREE.Mesh(
+  new THREE.TorusGeometry(1.56, 0.035, 12, 64),
+  new THREE.MeshBasicMaterial({ color: 0x86efac })
+);
+pedestalRing.rotation.x = Math.PI / 2;
+pedestalRing.position.y = 0.0;
+lobbyStage.add(pedestalRing);
+
+const pedestalOuterRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.9, 2.02, 64),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.38, side: THREE.DoubleSide })
+);
+pedestalOuterRing.rotation.x = -Math.PI / 2;
+pedestalOuterRing.position.y = -0.22;
+lobbyStage.add(pedestalOuterRing);
+
+// Studio 3-point lighting (warm key + cool rim + soft fill)
+const lobbyKeyLight = new THREE.PointLight(0xfff4e0, 12, 16, 1.5);
+lobbyKeyLight.position.set(2.8, 3.2, 3.5);
+lobbyStage.add(lobbyKeyLight);
+
+const lobbyRimLight = new THREE.PointLight(0x60a5fa, 9, 14, 1.5);
+lobbyRimLight.position.set(-2.6, 2.6, -2.5);
+lobbyStage.add(lobbyRimLight);
+
+const lobbyFillLight = new THREE.PointLight(0x86efac, 4.5, 12, 1.6);
+lobbyFillLight.position.set(0, 1.2, 3.2);
+lobbyStage.add(lobbyFillLight);
+
+let lobbyCharYaw = Math.PI + 0.18;
+let lobbyDragging = false;
+let lobbyLastX = 0;
+
+document.addEventListener("pointerdown", (e) => {
+  if (state === "menu" && !e.target.closest(".panel") && !e.target.closest("#intro-screen")) {
+    lobbyDragging = true;
+    lobbyLastX = e.clientX;
+  }
+});
+document.addEventListener("pointermove", (e) => {
+  if (state === "menu" && lobbyDragging) {
+    const dx = e.clientX - lobbyLastX;
+    lobbyLastX = e.clientX;
+    lobbyCharYaw += dx * 0.014;
+  }
+});
+document.addEventListener("pointerup", () => {
+  lobbyDragging = false;
+});
+
+const winterFog = scene.fog;
+const lobbyFog = new THREE.FogExp2(0xc4d8d8, 0.0175);
+const winterBg = scene.background;
+const studioBg = new THREE.Color(0x0d141d);
+
 let menuAngle = 0;
 function updateBackdropCamera(dt) {
-  menuAngle += dt * 0.07;
-  camera.position.set(Math.sin(menuAngle) * 44, 15.5, Math.cos(menuAngle) * 44);
+  menuAngle += dt * 0.45;
+  if (state === "menu") {
+    // Cinematic live video-like flyover across the snowy Christmas valley with dreamy soft depth-of-field fog behind your sharp character!
+    applyTimeOfDay(roomHour);
+    lobbyFog.color.copy(scene.fog.color);
+    scene.fog = lobbyFog;
+    lobbyStage.visible = false;
+    dustMotes.visible = true;
+
+    // Gentle sweeping cinematic camera orbit around the scenic valley
+    const orbit = menuAngle * 0.14;
+    const camX = Math.sin(orbit) * 34;
+    const camY = 12.2 + Math.sin(menuAngle * 0.22) * 1.4;
+    const camZ = Math.cos(orbit) * 34;
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(0, 3.2, 0);
+    camera.updateMatrixWorld();
+
+    // Place glowing pedestal + character smoothly in camera-space on the LEFT foreground!
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+
+    const stagePos = camera.position
+      .clone()
+      .addScaledVector(forward, 3.15)
+      .addScaledVector(right, -0.98)
+      .addScaledVector(up, -0.92);
+
+    lobbyStage.position.copy(stagePos);
+    lobbyStage.quaternion.copy(camera.quaternion);
+    // Keep pedestal horizontal relative to ground
+    lobbyStage.rotation.x = 0;
+    lobbyStage.rotation.z = 0;
+
+    if (!lobbyDragging) {
+      // Gently face toward the player with a subtle calm hero sway (can still drag 360°!)
+      const targetYaw = Math.PI + Math.sin(menuAngle * 0.65) * 0.25;
+      lobbyCharYaw += (targetYaw - lobbyCharYaw) * Math.min(1, dt * 1.5);
+    }
+    playerRig.visible = true;
+    playerRig.position.copy(stagePos);
+    playerRig.rotation.set(0, lobbyCharYaw, 0);
+
+    // Subtle calm idle breathing
+    torsoGroup.position.y = 0.82 + Math.sin(menuAngle * 2.2) * 0.014;
+    torsoGroup.rotation.x = 0;
+    leftLegPivot.position.y = 0.78;
+    rightLegPivot.position.y = 0.78;
+    leftLegPivot.rotation.x = 0;
+    rightLegPivot.rotation.x = 0;
+    playerAimPivot.rotation.x = 0.06;
+    playerHeadGroup.rotation.x = -0.02;
+    return;
+  }
+
+  // Restore full snowy Christmas world outside the lobby
+  scene.background = winterBg;
+  scene.fog = winterFog;
+  lobbyStage.visible = false;
+  dustMotes.visible = true;
+
+  // Game-over scenic orbit across the snowy valley
+  camera.position.set(Math.sin(menuAngle * 0.16) * 44, 15.5, Math.cos(menuAngle * 0.16) * 44);
   camera.lookAt(4, 2.2, 0);
 }
 
@@ -5172,7 +5748,7 @@ function updateMultiplayerWhilePaused(dt) {
     } else {
       rp.fallAngle = 0;
       rp.group.rotation.x = 0;
-      if (rp.tag) rp.tag.visible = true;
+      if (rp.tag) rp.tag.visible = gameMode !== "coop" || rp.team === myTeam;
       rp.aimPivot.rotation.x = rp.pitch * 0.85;
       if (rp.moving && rp.grounded) {
         rp.gait += dt * (rp.sprinting ? 14 : rp.crouch ? 6.5 : 10);

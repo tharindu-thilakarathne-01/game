@@ -367,6 +367,145 @@ body {
   backdrop-filter: blur(6px);
 }
 
+/* ==========================================================================
+   AAA-Style Open Full-Screen Lobby Layout (Free Fire / PUBG / Fortnite feel)
+   ========================================================================== */
+#start-screen {
+  display: block;
+  padding: 0;
+  background:
+    radial-gradient(circle at 38% 52%, transparent 25%, rgba(6, 12, 18, 0.34) 100%),
+    linear-gradient(90deg, rgba(6, 12, 18, 0.08) 0%, rgba(6, 12, 18, 0.04) 52%, rgba(6, 12, 18, 0.56) 100%);
+  backdrop-filter: none;
+}
+
+#start-screen .panel {
+  position: fixed;
+  top: 22px;
+  right: 24px;
+  bottom: 22px;
+  width: min(445px, 94vw);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  text-align: left;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#start-screen .panel > * {
+  pointer-events: auto;
+}
+
+/* Title floats cleanly top-left of screen like a real AAA game menu */
+#start-screen .badge {
+  position: fixed;
+  top: 26px;
+  left: 32px;
+  margin-bottom: 0;
+  backdrop-filter: blur(8px);
+}
+
+#start-screen .title {
+  position: fixed;
+  top: 56px;
+  left: 30px;
+  font-size: clamp(38px, 4.6vw, 60px);
+  margin-bottom: 0;
+  filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.65));
+}
+
+#start-screen .subtitle {
+  display: none;
+}
+
+/* Keep the cluttered controls box hidden from the clean open lobby (still shown in ESC > Settings!) */
+#start-screen .controls-grid {
+  display: none;
+}
+
+/* Sleek glassmorphic floating action dock on the right */
+#start-screen .loadout-box,
+#start-screen .mp-box {
+  background: rgba(12, 18, 15, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 13px 14px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+}
+
+#start-screen .loadout-box {
+  margin-top: auto;
+  margin-bottom: 10px;
+}
+
+#start-screen .best-row {
+  position: fixed;
+  top: 24px;
+  right: 26px;
+  margin: 0;
+  background: rgba(12, 18, 15, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 6px 12px;
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#start-screen .btn-primary {
+  box-shadow: 0 8px 28px rgba(34, 197, 94, 0.45);
+}
+
+.lobby-char-nav {
+  position: fixed;
+  top: 52%;
+  left: 36.5%;
+  width: clamp(270px, 28vw, 420px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.char-arrow-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  background: rgba(14, 22, 18, 0.72);
+  color: #f8fafc;
+  font-size: 30px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(6px);
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.char-arrow-btn:hover {
+  transform: scale(1.1);
+  background: rgba(34, 197, 94, 0.85);
+  border-color: #bbf7d0;
+  color: #052e16;
+}
+
+.char-nav-label {
+  display: none;
+}
+
 .panel {
   width: 100%;
   max-width: 540px;
@@ -493,7 +632,14 @@ kbd {
 .loadout-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mp-join-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
 }
 
 .slot-label {
@@ -509,6 +655,10 @@ kbd {
   cursor: pointer;
   padding: 8px 10px;
   font-size: 13px;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .weapon-preview {
@@ -1092,6 +1242,12 @@ kbd {
   font-size: 13px;
   font-weight: 900;
   line-height: 1;
+}
+
+.grenade-icon {
+  background: #f59e0b;
+  color: #1c1917;
+  font-size: 11px;
 }
 
 .medkit-count {
