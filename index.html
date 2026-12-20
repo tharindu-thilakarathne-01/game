@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wildwood — 3D Forest Survival</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Damage / flash vignette -->
+  <div id="damage-vignette" class="vignette"></div>
+  <div id="muzzle-vignette" class="vignette"></div>
+
+  <!-- In-game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-card">
+        <span class="label">SCORE</span>
+        <span id="score-value" class="value">0</span>
+      </div>
+      <div class="hud-card center-card">
+        <span class="label">WAVE</span>
+        <span id="wave-value" class="value">1</span>
+      </div>
+      <div class="hud-card right-card">
+        <span class="label">ANIMALS</span>
+        <span id="kills-value" class="value">0</span>
+      </div>
+    </div>
+
+    <!-- Combo badge -->
+    <div id="combo-badge" class="combo-badge hidden">x2</div>
+    <div id="coop-hud-badge" class="coop-hud-badge hidden">ROOM: <span id="hud-room-code">------</span> · <span id="hud-player-count">1</span>P</div>
+
+    <!-- Crosshair & Hit Marker -->
+    <div id="sniper-scope" class="hidden">
+      <div class="scope-ring">
+        <span class="sc-h"></span>
+        <span class="sc-v"></span>
+        <span class="sc-dot"></span>
+      </div>
+    </div>
+    <div id="crosshair">
+      <span class="ch-line ch-top"></span>
+      <span class="ch-line ch-bottom"></span>
+      <span class="ch-line ch-left"></span>
+      <span class="ch-line ch-right"></span>
+      <span class="ch-dot"></span>
+    </div>
+    <div id="hitmarker" class="hidden">
+      <span class="hm-line hm-tl"></span>
+      <span class="hm-line hm-tr"></span>
+      <span class="hm-line hm-bl"></span>
+      <span class="hm-line hm-br"></span>
+    </div>
+
+    <!-- Floating notification (wave up / reload / headshot) -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Bottom HUD -->
+    <div class="hud-bottom">
+      <div class="hud-card health-card">
+        <div class="health-header">
+          <span class="label">HEALTH</span>
+          <span id="health-value" class="value-sm">100</span>
+        </div>
+        <div class="bar-track">
+          <div id="health-bar" class="bar-fill"></div>
+        </div>
+      </div>
+
+      <div class="hud-card ammo-card">
+        <div class="weapon-slots-hud">
+          <span id="hud-slot-1" class="slot-pill active">1 · SMG</span>
+          <span id="hud-slot-2" class="slot-pill">2 · SNIPER</span>
+        </div>
+        <span id="weapon-name" class="label">SMG</span>
+        <div class="ammo-readout">
+          <span id="ammo-value" class="value">30</span>
+          <span class="ammo-sep">/</span>
+          <span id="ammo-max" class="value-sm">30</span>
+        </div>
+        <span id="reload-hint" class="reload-hint hidden">RELOADING…</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="overlay">
+    <div class="panel">
+      <div class="badge">3D FOREST SURVIVAL</div>
+      <h1 class="title">WILDWOOD</h1>
+      <p class="subtitle">
+        Explore the sunlit clearing, stay alert in the trees, and survive waves of wild animals.
+      </p>
+
+      <div class="controls-grid">
+        <div class="ctrl"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Move</span></div>
+        <div class="ctrl"><kbd>MOUSE</kbd><span>Aim &amp; Look</span></div>
+        <div class="ctrl"><kbd>LMB</kbd><span>Shoot</span></div>
+        <div class="ctrl"><kbd>SPACE</kbd><span>Jump</span></div>
+        <div class="ctrl"><kbd>SHIFT</kbd><span>Sprint</span></div>
+        <div class="ctrl"><kbd>C</kbd><span>Slide / Crouch</span></div>
+        <div class="ctrl"><kbd>Z</kbd><span>Prone</span></div>
+        <div class="ctrl"><kbd>R</kbd><span>Reload</span></div>
+        <div class="ctrl"><kbd>1</kbd><kbd>2</kbd><span>Switch Gun</span></div>
+        <div class="ctrl"><kbd>RMB</kbd><span>Zoom / Scope</span></div>
+      </div>
+
+      <div class="loadout-box">
+        <div class="loadout-title">CHOOSE 2 WEAPONS</div>
+        <div class="loadout-row">
+          <span class="slot-label">SLOT 1</span>
+          <select id="slot1-select" class="mp-input weapon-select">
+            <option value="smg" selected>SMG — Rapid Fire (30)</option>
+            <option value="shotgun">Shotgun — 6-Pellet Spread (6)</option>
+            <option value="sniper">Sniper — High Power + Zoom (5)</option>
+            <option value="pistol">Pistol — Fast Reload (15)</option>
+          </select>
+        </div>
+        <div class="loadout-row">
+          <span class="slot-label">SLOT 2</span>
+          <select id="slot2-select" class="mp-input weapon-select">
+            <option value="smg">SMG — Rapid Fire (30)</option>
+            <option value="shotgun">Shotgun — 6-Pellet Spread (6)</option>
+            <option value="sniper" selected>Sniper — High Power + Zoom (5)</option>
+            <option value="pistol">Pistol — Fast Reload (15)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="mp-box">
+        <div class="mp-name-row">
+          <input id="player-name-input" class="mp-input" type="text" maxlength="14" placeholder="Your name (e.g. Ranger)" />
+        </div>
+
+        <div id="mp-actions" class="mp-actions">
+          <button id="play-btn" class="btn-primary">PLAY SOLO</button>
+          <button id="host-btn" class="btn-secondary">HOST CO-OP</button>
+        </div>
+
+        <div id="mp-join-row" class="mp-join-row">
+          <input id="room-code-input" class="mp-input code-input" type="text" maxlength="8" placeholder="ROOM CODE" />
+          <button id="join-btn" class="btn-secondary btn-compact">JOIN</button>
+        </div>
+
+        <div id="mp-lobby" class="mp-lobby hidden">
+          <div class="lobby-code-row">
+            <span class="label">ROOM CODE</span>
+            <span id="lobby-room-code" class="lobby-code">------</span>
+            <button id="copy-code-btn" class="btn-mini">COPY</button>
+          </div>
+          <div id="lobby-players" class="lobby-players">Players: 1</div>
+          <div class="btn-row">
+            <button id="lobby-start-btn" class="btn-primary">START GAME</button>
+            <button id="lobby-leave-btn" class="btn-secondary btn-compact">LEAVE</button>
+          </div>
+        </div>
+
+        <div id="mp-status" class="mp-status hidden"></div>
+      </div>
+
+      <div class="best-row">Best Score: <span id="menu-best-score">0</span></div>
+    </div>
+  </div>
+
+  <!-- Pause Screen -->
+  <div id="pause-screen" class="overlay hidden">
+    <div id="pause-main-panel" class="panel compact">
+      <h2 class="title-sm">PAUSED</h2>
+      <p class="subtitle">Pointer unlocked. Resume or adjust your game settings.</p>
+      <div class="pause-actions">
+        <button id="resume-btn" class="btn-primary">RESUME</button>
+        <button id="open-settings-btn" class="btn-secondary">SETTINGS</button>
+        <button id="pause-restart-btn" class="btn-secondary">RESTART</button>
+      </div>
+    </div>
+
+    <div id="settings-panel" class="panel hidden">
+      <div class="badge">OPTIONS</div>
+      <h2 class="title-sm">SETTINGS</h2>
+
+      <div class="settings-section">
+        <div class="settings-row">
+          <span class="settings-label">SOUND</span>
+          <button id="sound-toggle-btn" class="btn-mini">ON</button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label">VOLUME <strong id="volume-value">80%</strong></span>
+          <input id="volume-slider" class="settings-slider" type="range" min="0" max="100" value="80" />
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-row">
+          <span class="settings-label">CAMERA VIEW</span>
+          <div class="seg-toggle">
+            <button id="cam-tps-btn" class="seg-btn active" type="button">3RD PERSON</button>
+            <button id="cam-fps-btn" class="seg-btn" type="button">1ST PERSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-head">
+          <span class="settings-label">KEYBINDS</span>
+          <span class="settings-hint">Click a key, then press a new key</span>
+        </div>
+        <div id="keybinds-grid" class="keybinds-grid"></div>
+      </div>
+
+      <div class="btn-row">
+        <button id="settings-reset-btn" class="btn-secondary btn-compact">RESET DEFAULTS</button>
+        <button id="settings-back-btn" class="btn-primary btn-compact">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="overlay hidden">
+    <div class="panel">
+      <div class="badge danger">OUT OF HEALTH</div>
+      <h2 class="title-sm">GAME OVER</h2>
+      <div class="stats-grid">
+        <div class="stat">
+          <span class="label">SCORE</span>
+          <span id="final-score" class="stat-val">0</span>
+        </div>
+        <div class="stat">
+          <span class="label">BEST</span>
+          <span id="final-best" class="stat-val accent">0</span>
+        </div>
+        <div class="stat">
+          <span class="label">ANIMALS</span>
+          <span id="final-kills" class="stat-val">0</span>
+        </div>
+        <div class="stat">
+          <span class="label">WAVE</span>
+          <span id="final-wave" class="stat-val">1</span>
+        </div>
+        <div class="stat">
+          <span class="label">ACCURACY</span>
+          <span id="final-accuracy" class="stat-val">0%</span>
+        </div>
+        <div class="stat">
+          <span class="label">HEADSHOTS</span>
+          <span id="final-headshots" class="stat-val">0</span>
+        </div>
+      </div>
+      <button id="restart-btn" class="btn-primary">PLAY AGAIN</button>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+
+</html>
