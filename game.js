@@ -117,6 +117,37 @@ const respawnOverlayEl = document.getElementById("respawn-overlay");
 const respawnCountdownEl = document.getElementById("respawn-countdown");
 const gameoverBadgeEl = document.getElementById("gameover-badge");
 const gameoverTitleEl = document.getElementById("gameover-title");
+const killFeedEl = document.getElementById("kill-feed");
+const medkitCountEl = document.getElementById("medkit-count");
+const medkitKeyHintEl = document.getElementById("medkit-key-hint");
+
+const MAX_MEDKITS = 2;
+const MEDKIT_HEAL = 50;
+let medkits = MAX_MEDKITS;
+
+function addKillFeed(killer, victim, isHeadshot) {
+  if (!killFeedEl) return;
+  const el = document.createElement("div");
+  el.className = "kf-entry" + (isHeadshot ? " hs" : "");
+  const kSpan = document.createElement("span");
+  kSpan.textContent = killer;
+  const badge = document.createElement("span");
+  badge.className = "kf-badge";
+  badge.textContent = isHeadshot ? "⌖ HEADSHOT" : "BODYSHOT";
+  const vSpan = document.createElement("span");
+  vSpan.className = "kf-victim";
+  vSpan.textContent = victim;
+  el.appendChild(kSpan);
+  el.appendChild(badge);
+  el.appendChild(vSpan);
+  killFeedEl.prepend(el);
+  while (killFeedEl.children.length > 5) {
+    killFeedEl.removeChild(killFeedEl.lastChild);
+  }
+  setTimeout(() => {
+    el.remove();
+  }, 4200);
+}
 
 // Weapon loadout DOM refs
 const slot1Select = document.getElementById("slot1-select");
@@ -151,6 +182,7 @@ const DEFAULT_KEYBINDS = {
   sprint: "ShiftLeft",
   crouch: "KeyC",
   prone: "KeyZ",
+  heal: "KeyH",
   reload: "KeyR",
   slot1: "Digit1",
   slot2: "Digit2",
@@ -164,6 +196,7 @@ const KEYBIND_LABELS = {
   sprint: "Sprint",
   crouch: "Crouch",
   prone: "Prone",
+  heal: "Medkit (Heal)",
   reload: "Reload",
   slot1: "Weapon Slot 1",
   slot2: "Weapon Slot 2",
@@ -237,6 +270,7 @@ function syncSettingsUI() {
   volumeValueEl.textContent = `${Math.round(settings.volume * 100)}%`;
   camTpsBtn.classList.toggle("active", settings.cameraMode === "tps");
   camFpsBtn.classList.toggle("active", settings.cameraMode === "fps");
+  if (medkitKeyHintEl) medkitKeyHintEl.textContent = formatKeyCode(settings.keybinds.heal);
   renderKeybindsUI();
 }
 
@@ -700,10 +734,10 @@ const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
   depthWrite: false,
   uniforms: {
-    topColor: { value: new THREE.Color(0x3a73a8) },
-    midColor: { value: new THREE.Color(0x8bb6d6) },
-    horizonColor: { value: new THREE.Color(0xe6ece2) },
-    sunColor: { value: new THREE.Color(0xffe8b6) },
+    topColor: { value: new THREE.Color(0x2d4a6e) },
+    midColor: { value: new THREE.Color(0x7c9cb8) },
+    horizonColor: { value: new THREE.Color(0xe6eff7) },
+    sunColor: { value: new THREE.Color(0xfff4e0) },
     sunDir: { value: sunDirection },
   },
   vertexShader: `
@@ -735,11 +769,11 @@ const skyMat = new THREE.ShaderMaterial({
 });
 scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-// Warm sunlit daylight rig
-const hemiLight = new THREE.HemisphereLight(0xdceeff, 0x4f5d38, 0.95);
+// Crisp winter daylight rig
+const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x7c93a8, 1.05);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff0d1, 1.75);
+const sunLight = new THREE.DirectionalLight(0xfff7ea, 1.45);
 sunLight.position.copy(sunDirection).multiplyScalar(62);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
@@ -758,19 +792,21 @@ const bounceLight = new THREE.DirectionalLight(0xb2d8b4, 0.38);
 bounceLight.position.set(-28, 12, -26);
 scene.add(bounceLight);
 
-// Subtle sunlit pollen / forest dust motes
-const moteCount = 130;
+// Falling Christmas Snow (hima watenna!)
+const moteCount = 950;
 const motePositions = new Float32Array(moteCount * 3);
+const snowSpeeds = new Float32Array(moteCount);
 for (let i = 0; i < moteCount; i++) {
-  motePositions[i * 3] = (Math.random() - 0.5) * (ARENA_SIZE - 4);
-  motePositions[i * 3 + 1] = 0.7 + Math.random() * 8.5;
-  motePositions[i * 3 + 2] = (Math.random() - 0.5) * (ARENA_SIZE - 4);
+  motePositions[i * 3] = (Math.random() - 0.5) * 200;
+  motePositions[i * 3 + 1] = Math.random() * 28;
+  motePositions[i * 3 + 2] = (Math.random() - 0.5) * 200;
+  snowSpeeds[i] = 2.0 + Math.random() * 2.8;
 }
 const moteGeo = new THREE.BufferGeometry();
 moteGeo.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
 const dustMotes = new THREE.Points(
   moteGeo,
-  new THREE.PointsMaterial({ color: 0xfff8dc, size: 0.11, transparent: true, opacity: 0.36, depthWrite: false })
+  new THREE.PointsMaterial({ color: 0xffffff, size: 0.34, transparent: true, opacity: 0.9, depthWrite: false })
 );
 scene.add(dustMotes);
 
@@ -785,11 +821,11 @@ const rockPBR = makeRockPBR();
 const woodTex = makeWoodPBR();
 
 const groundMat = new THREE.MeshStandardMaterial({
-  map: grassPBR.map,
+  color: 0xeaf2f8,
   bumpMap: grassPBR.bumpMap,
-  bumpScale: 0.09,
-  roughness: 0.96,
-  metalness: 0.02,
+  bumpScale: 0.04,
+  roughness: 0.92,
+  metalness: 0.04,
 });
 const barkMat = new THREE.MeshStandardMaterial({
   map: barkPBR.map,
@@ -811,10 +847,10 @@ const woodMat = new THREE.MeshStandardMaterial({
   metalness: 0.04,
 });
 const leafMats = [
-  new THREE.MeshStandardMaterial({ color: 0x2f5a28, roughness: 0.88, metalness: 0.02 }),
-  new THREE.MeshStandardMaterial({ color: 0x3b6e2f, roughness: 0.88, metalness: 0.02 }),
-  new THREE.MeshStandardMaterial({ color: 0x264b22, roughness: 0.9, metalness: 0.02 }),
-  new THREE.MeshStandardMaterial({ color: 0x4f7c34, roughness: 0.86, metalness: 0.02 }),
+  new THREE.MeshStandardMaterial({ color: 0x1f4528, roughness: 0.9, metalness: 0.02 }),
+  new THREE.MeshStandardMaterial({ color: 0x265232, roughness: 0.9, metalness: 0.02 }),
+  new THREE.MeshStandardMaterial({ color: 0xdeebf5, roughness: 0.88, metalness: 0.04 }), // snow-frosted layer!
+  new THREE.MeshStandardMaterial({ color: 0x1a3b22, roughness: 0.9, metalness: 0.02 }),
 ];
 
 function registerBoxCollider(x, z, w, h, d, baseY = 0) {
@@ -969,18 +1005,18 @@ function addBush(x, z, scale = 1.0) {
   scene.add(g);
 }
 
-const roofMat = new THREE.MeshStandardMaterial({ color: 0x5c3624, roughness: 0.88, metalness: 0.04 });
+const roofMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.88, metalness: 0.04 }); // snow-covered roofs!
 const stoneWallMat = new THREE.MeshStandardMaterial({ color: 0x7c7970, roughness: 0.92, metalness: 0.04 });
-const cabinWallMat = new THREE.MeshStandardMaterial({ color: 0x875f3d, roughness: 0.86, metalness: 0.03 });
+const cabinWallMat = new THREE.MeshStandardMaterial({ color: 0x754f30, roughness: 0.86, metalness: 0.03 });
 const doorMat = new THREE.MeshStandardMaterial({ color: 0x3f2818, roughness: 0.82, metalness: 0.05 });
 const windowGlowMat = new THREE.MeshStandardMaterial({
   color: 0xffd27d,
   emissive: 0xffa838,
-  emissiveIntensity: 0.48,
+  emissiveIntensity: 0.62,
   roughness: 0.3,
 });
-const sandMat = new THREE.MeshStandardMaterial({ color: 0xb8a378, roughness: 0.98, metalness: 0.0 });
-const trailMat = new THREE.MeshStandardMaterial({ color: 0x786041, roughness: 0.98, metalness: 0.0 });
+const sandMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.95, metalness: 0.03 }); // frosty bank
+const trailMat = new THREE.MeshStandardMaterial({ color: 0x8f877b, roughness: 0.98, metalness: 0.0 });
 
 // Animated river water texture
 function makeWaterTexture() {
@@ -1419,7 +1455,7 @@ function getHillHeightAt(x, z) {
 }
 
 function buildValleyHills() {
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x4f6d37, roughness: 0.96, metalness: 0.02 });
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0xe8f1f8, roughness: 0.94, metalness: 0.04 }); // snow-blanketed hills!
   for (const hill of valleyHills) {
     const geo = new THREE.SphereGeometry(hill.r, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
     geo.scale(1, hill.h / hill.r, 1);
@@ -1652,8 +1688,120 @@ function buildForestWorld() {
   addDirtTrail(nBridgeX - 6, -24, -40, -16, 3.0);
   addDirtTrail(sBridgeX - 6, 24, -36, 28, 3.0);
 
-  // Central village campfire & big supply crates / stacked cover boxes
+  // Central village campfire & big Christmas decorations!
   addCampfire(6, 6);
+
+  // Giant Decorated Christmas Tree with star, glowing ornaments & gifts
+  const addChristmasTree = (tx, tz) => {
+    const xmas = new THREE.Group();
+    xmas.position.set(tx, 0, tz);
+
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 2.2, 8), barkMat);
+    trunk.position.y = 1.1;
+    trunk.castShadow = true;
+    xmas.add(trunk);
+
+    const greenMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
+    const tiers = [
+      { y: 2.8, r: 3.4, h: 3.2 },
+      { y: 5.0, r: 2.65, h: 2.8 },
+      { y: 6.9, r: 1.9, h: 2.5 },
+      { y: 8.5, r: 1.15, h: 2.0 },
+    ];
+    for (const t of tiers) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 10), greenMat);
+      cone.position.y = t.y;
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      xmas.add(cone);
+    }
+
+    // Bright glowing Golden Star on top
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffe066 })
+    );
+    star.position.y = 9.95;
+    xmas.add(star);
+
+    const treeLight = new THREE.PointLight(0xffd27d, 5.5, 16, 1.8);
+    treeLight.position.set(0, 6.2, 0);
+    xmas.add(treeLight);
+
+    // Colorful glowing ornaments spiraled around tree
+    const ornColors = [0xef4444, 0xfbbf24, 0x3b82f6, 0x22c55e, 0xf43f5e];
+    const ornGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    for (let i = 0; i < 36; i++) {
+      const tier = tiers[i % tiers.length];
+      const ang = i * 1.45;
+      const rad = tier.r * 0.78;
+      const oy = tier.y - tier.h * 0.25 + (Math.random() * 0.6);
+      const mat = new THREE.MeshBasicMaterial({ color: ornColors[i % ornColors.length] });
+      const orb = new THREE.Mesh(ornGeo, mat);
+      orb.position.set(Math.cos(ang) * rad, oy, Math.sin(ang) * rad);
+      xmas.add(orb);
+    }
+
+    // Festive wrapped gift boxes underneath
+    const giftColors = [0xdc2626, 0x16a34a, 0x2563eb, 0xeab308];
+    for (let g = 0; g < 6; g++) {
+      const ga = (g / 6) * Math.PI * 2;
+      const gift = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.75, 0.95),
+        new THREE.MeshStandardMaterial({ color: giftColors[g % giftColors.length], roughness: 0.55 })
+      );
+      gift.position.set(Math.cos(ga) * 2.1, 0.375, Math.sin(ga) * 2.1);
+      gift.rotation.y = ga;
+      gift.castShadow = true;
+      xmas.add(gift);
+    }
+
+    scene.add(xmas);
+    registerBoxCollider(tx, tz, 1.5, 4.5, 1.5);
+  };
+
+  // Cute Snowmen
+  const addSnowman = (sx, sz, rotY = 0) => {
+    const sm = new THREE.Group();
+    sm.position.set(sx, 0, sz);
+    sm.rotation.y = rotY;
+    const sMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
+    const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.68, 12, 10), sMat);
+    b1.position.y = 0.62;
+    b1.castShadow = true;
+    sm.add(b1);
+    const b2 = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), sMat);
+    b2.position.y = 1.52;
+    b2.castShadow = true;
+    sm.add(b2);
+    const b3 = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), sMat);
+    b3.position.y = 2.2;
+    b3.castShadow = true;
+    sm.add(b3);
+    // Red scarf
+    const scarf = new THREE.Mesh(
+      new THREE.TorusGeometry(0.33, 0.08, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.8 })
+    );
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 1.9;
+    sm.add(scarf);
+    // Carrot nose
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.06, 0.3, 6),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.7 })
+    );
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 2.2, 0.36);
+    sm.add(nose);
+    scene.add(sm);
+    registerBoxCollider(sx, sz, 1.2, 2.4, 1.2);
+  };
+
+  addChristmasTree(11, -1);
+  addSnowman(2.5, 4.5, 0.8);
+  addSnowman(15, 2, -0.5);
+  addSnowman(sBridgeX + 8.5, 19, -1.2);
   addWoodCrate(10.5, 4.2, 2.2, 1.8, 2.2);
   addWoodCrate(8.4, 4.8, 1.5, 1.2, 1.5);
 
@@ -1807,6 +1955,9 @@ const leftBoot = new THREE.Mesh(bootGeo, bootMat);
 leftBoot.position.set(0, -0.71, -0.04);
 leftBoot.castShadow = true;
 leftLegPivot.add(leftBoot);
+const leftKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
+leftKnee.position.set(0, -0.38, -0.11);
+leftLegPivot.add(leftKnee);
 
 const rightLegPivot = new THREE.Group();
 rightLegPivot.position.set(0.15, 0.78, 0);
@@ -1830,6 +1981,25 @@ playerTorso.position.y = 0.34;
 playerTorso.castShadow = true;
 playerTorso.receiveShadow = true;
 torsoGroup.add(playerTorso);
+
+// Local Ranger tactical chest vest, belt pouches & shoulder pads
+const localVest = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.34), bootMat);
+localVest.position.set(0, 0.39, -0.01);
+localVest.castShadow = true;
+torsoGroup.add(localVest);
+const localBelt = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.09, 0.33), packMat);
+localBelt.position.set(0, 0.08, 0);
+torsoGroup.add(localBelt);
+for (const sx of [-1, 1]) {
+  const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.08), packMat);
+  pouch.position.set(sx * 0.18, 0.12, -0.19);
+  torsoGroup.add(pouch);
+  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), capMat);
+  pad.position.set(sx * 0.32, 0.58, 0);
+  pad.scale.set(1.0, 0.8, 1.15);
+  pad.castShadow = true;
+  torsoGroup.add(pad);
+}
 
 const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.2), packMat);
 backpack.position.set(0, 0.38, 0.22);
@@ -2030,6 +2200,10 @@ function setLocalTeam(team) {
   myTeam = team === "blue" ? "blue" : "red";
   pickTeamRedBtn.classList.toggle("active", myTeam === "red");
   pickTeamBlueBtn.classList.toggle("active", myTeam === "blue");
+  // Refresh nameplate visibility: NEVER show enemy team names!
+  for (const rp of remotePlayers.values()) {
+    applyRemoteTeamAppearance(rp, rp.team);
+  }
   if (netMode !== "solo") {
     broadcast({ type: "teamChange", id: peer ? peer.id : "host", team: myTeam, name: myName });
   }
@@ -2041,6 +2215,9 @@ function setLobbyMode(mode) {
   lobbyModeCoopBtn.classList.toggle("active", gameMode === "coop");
   lobbyModeStoryBtn.classList.toggle("active", gameMode === "story");
   teamPickerBoxEl.classList.toggle("hidden", gameMode !== "coop");
+  for (const rp of remotePlayers.values()) {
+    applyRemoteTeamAppearance(rp, rp.team);
+  }
   if (netMode === "host") {
     broadcast({ type: "roomMeta", roomName, gameMode, matchDuration });
   }
@@ -2053,10 +2230,17 @@ function applyRemoteTeamAppearance(rp, team) {
   if (rp.jMat) rp.jMat.color.setHex(isBlue ? 0x2563eb : 0xdc2626);
   if (rp.cMat) rp.cMat.color.setHex(isBlue ? 0x1d4ed8 : 0xb91c1c);
   if (rp.tag) rp.group.remove(rp.tag);
-  const prefix = gameMode === "coop" ? (isBlue ? "[BLUE] " : "[RED] ") : "";
-  rp.tag = makeNameSprite(prefix + (rp.name || "Ranger"));
-  rp.tag.position.set(0, 2.35, 0);
-  rp.group.add(rp.tag);
+
+  // Strict PvP stealth: NEVER display nameplates or health bars on enemy team players!
+  const showNameplate = gameMode !== "coop" || rp.team === myTeam;
+  if (showNameplate) {
+    const prefix = gameMode === "coop" ? (isBlue ? "[BLUE] " : "[RED] ") : "";
+    rp.tag = makeNameSprite(prefix + (rp.name || "Ranger"));
+    rp.tag.position.set(0, 2.38, 0);
+    rp.group.add(rp.tag);
+  } else {
+    rp.tag = null;
+  }
 }
 
 function updateCoopUI() {
@@ -2136,6 +2320,9 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   lLeg.position.y = -0.34;
   lLeg.castShadow = true;
   leftLegPivot.add(lLeg);
+  const lKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
+  lKnee.position.set(0, -0.38, -0.11);
+  leftLegPivot.add(lKnee);
   const lBoot = new THREE.Mesh(bootGeo, bootMat);
   lBoot.position.set(0, -0.71, -0.04);
   leftLegPivot.add(lBoot);
@@ -2147,6 +2334,9 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   rLeg.position.y = -0.34;
   rLeg.castShadow = true;
   rightLegPivot.add(rLeg);
+  const rKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
+  rKnee.position.set(0, -0.38, -0.11);
+  rightLegPivot.add(rKnee);
   const rBoot = new THREE.Mesh(bootGeo, bootMat);
   rBoot.position.set(0, -0.71, -0.04);
   rightLegPivot.add(rBoot);
@@ -2159,10 +2349,33 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   torsoMesh.castShadow = true;
   torso.add(torsoMesh);
 
+  // Tactical armored chest vest & belt pouches
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.34), bootMat);
+  vest.position.set(0, 0.39, -0.01);
+  vest.castShadow = true;
+  torso.add(vest);
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.09, 0.33), packMat);
+  belt.position.set(0, 0.08, 0);
+  torso.add(belt);
+  for (const sx of [-1, 1]) {
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.08), packMat);
+    pouch.position.set(sx * 0.18, 0.12, -0.19);
+    torso.add(pouch);
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), cMat);
+    pad.position.set(sx * 0.32, 0.58, 0);
+    pad.scale.set(1.0, 0.8, 1.15);
+    pad.castShadow = true;
+    torso.add(pad);
+  }
+
   const pack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.2), packMat);
   pack.position.set(0, 0.38, 0.22);
   pack.castShadow = true;
   torso.add(pack);
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.4, 10), cMat);
+  roll.rotation.z = Math.PI / 2;
+  roll.position.set(0, 0.63, 0.22);
+  torso.add(roll);
 
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), skinMat);
   head.position.y = 0.86;
@@ -2411,8 +2624,23 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
 
   if (data.type === "pvpHit") {
     if (peer && data.targetId === peer.id && gameMode === "coop" && !isDead) {
-      damagePlayer(data.damage || 30, data.attackerTeam || "");
+      damagePlayer(
+        data.damage || 30,
+        data.attackerTeam || "",
+        data.attackerName || "Enemy",
+        !!data.isHeadshot
+      );
     }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "killFeed") {
+    addKillFeed(data.killer || "Ranger", data.victim || "Target", !!data.isHeadshot);
     if (netMode === "host") {
       for (const [cid, c] of clientConns) {
         if (cid !== senderId && c.open) c.send(data);
@@ -2634,6 +2862,13 @@ function updateHUD() {
   }
 
   reloadHintEl.classList.toggle("hidden", !isReloading);
+  if (medkitCountEl) {
+    medkitCountEl.textContent = String(medkits);
+    medkitCountEl.classList.toggle("empty", medkits <= 0);
+  }
+  if (medkitKeyHintEl) {
+    medkitKeyHintEl.textContent = formatKeyCode(settings.keybinds.heal);
+  }
 }
 
 function showToast(text, isHeadshot = false, duration = 1.2) {
@@ -3100,11 +3335,30 @@ function randomRespawnPoint() {
   return { x, y, z };
 }
 
+function useMedkit() {
+  if (state !== "playing" || isDead) return;
+  if (medkits <= 0) {
+    showToast("NO MEDKITS LEFT", false, 0.9);
+    return;
+  }
+  if (health >= MAX_HEALTH) {
+    showToast("HEALTH FULL", false, 0.8);
+    return;
+  }
+  medkits -= 1;
+  health = Math.min(MAX_HEALTH, health + MEDKIT_HEAL);
+  sound._tone("triangle", 520, 780, 0.14, 0.12);
+  setTimeout(() => sound._tone("triangle", 660, 990, 0.18, 0.12), 110);
+  showToast(`+${MEDKIT_HEAL} HP`, false, 1.0);
+  updateHUD();
+}
+
 function respawnLocalPlayer() {
   const sp = randomRespawnPoint();
   playerPos.set(sp.x, sp.y + PLAYER_EYE_HEIGHT, sp.z);
   playerVel.set(0, 0, 0);
   health = MAX_HEALTH;
+  medkits = MAX_MEDKITS;
   slotAmmo = [WEAPONS[loadout[0]].maxAmmo, WEAPONS[loadout[1]].maxAmmo];
   ammo = slotAmmo[activeSlot];
   isReloading = false;
@@ -3118,7 +3372,7 @@ function respawnLocalPlayer() {
   showToast("RESPAWNED!", false, 1.0);
 }
 
-function damagePlayer(amount, attackerTeam = "") {
+function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot = false) {
   if (state !== "playing" || isDead) return;
   health = Math.max(0, health - amount);
   damageFlashTimer = 0.3;
@@ -3127,7 +3381,7 @@ function damagePlayer(amount, attackerTeam = "") {
 
   if (health <= 0) {
     if (gameMode === "coop" && netMode !== "solo") {
-      // PvP Death: award opposing team a point + 5-second random respawn!
+      // PvP Death: award opposing team a point + broadcast kill feed + 5-second random respawn!
       isDead = true;
       isMouseDown = false;
       isAiming = false;
@@ -3140,6 +3394,11 @@ function damagePlayer(amount, attackerTeam = "") {
       if (scoringTeam === "red") redScore += 1;
       else blueScore += 1;
       broadcast({ type: "pvpScore", redScore, blueScore });
+
+      if (attackerName) {
+        addKillFeed(attackerName, myName, isHeadshot);
+        broadcast({ type: "killFeed", killer: attackerName, victim: myName, isHeadshot });
+      }
       updateCoopUI();
     } else {
       triggerGameOver();
@@ -3187,9 +3446,18 @@ function damageAnimal(index, amount, isHeadshot, hitPoint, fromRemote = false) {
     combo = comboTimer > 0 ? combo + 1 : 1;
     comboTimer = 3.5;
 
-    if (isHeadshot && !fromRemote) {
-      headshots += 1;
-      showToast("CRITICAL HIT!", true, 0.85);
+    const speciesLabel = a.species.charAt(0).toUpperCase() + a.species.slice(1);
+    if (!fromRemote) {
+      if (isHeadshot) {
+        headshots += 1;
+        showToast("⌖ HEADSHOT KILL!", true, 1.0);
+      } else {
+        showToast("BODYSHOT KILL", false, 0.85);
+      }
+    }
+    addKillFeed(fromRemote ? "Teammate" : myName, speciesLabel, isHeadshot);
+    if (netMode === "host") {
+      broadcast({ type: "killFeed", killer: fromRemote ? "Teammate" : myName, victim: speciesLabel, isHeadshot });
     }
 
     const basePts = a.species === "bear" ? 200 : a.species === "boar" ? 130 : 100;
@@ -3282,6 +3550,7 @@ function resetGame() {
   shotsHit = 0;
   wave = 1;
   health = MAX_HEALTH;
+  medkits = MAX_MEDKITS;
   syncLoadoutFromUI();
   ammo = slotAmmo[0];
   isAiming = false;
@@ -3609,6 +3878,7 @@ document.addEventListener("keydown", (e) => {
     if (e.code === kb.slot1) switchWeaponSlot(0);
     if (e.code === kb.slot2) switchWeaponSlot(1);
     if (e.code === kb.reload) startReload();
+    if (e.code === kb.heal && !e.repeat) useMedkit();
     if (e.code === kb.prone && !e.repeat) {
       isSliding = false;
       slideTimer = 0;
@@ -3948,6 +4218,8 @@ function updatePlaying(dt) {
                 targetId: rp.id,
                 damage: dmg,
                 attackerTeam: myTeam,
+                attackerName: myName,
+                isHeadshot: isHead,
               });
               hit = true;
               break outer;
@@ -4218,11 +4490,18 @@ function updateVFX(dt) {
     }
   }
 
+  // Keep falling snow centered around the player / camera with gentle wind sway
   const posAttr = dustMotes.geometry.attributes.position;
   for (let i = 0; i < moteCount; i++) {
-    let y = posAttr.getY(i) + dt * 0.14;
-    if (y > 9.5) y = 0.7;
-    posAttr.setY(i, y);
+    let x = posAttr.getX(i) + Math.sin(tNow * 0.4 + i) * dt * 0.65;
+    let y = posAttr.getY(i) - snowSpeeds[i] * dt;
+    let z = posAttr.getZ(i) + Math.cos(tNow * 0.3 + i) * dt * 0.35;
+    if (y < 0.2) {
+      y = 26 + Math.random() * 6;
+      x = camera.position.x + (Math.random() - 0.5) * 140;
+      z = camera.position.z + (Math.random() - 0.5) * 140;
+    }
+    posAttr.setXYZ(i, x, y, z);
   }
   posAttr.needsUpdate = true;
 }
