@@ -154,6 +154,61 @@ function addKillFeed(killer, victim, isHeadshot) {
 // Weapon loadout DOM refs
 const slot1Select = document.getElementById("slot1-select");
 const slot2Select = document.getElementById("slot2-select");
+const slot1PreviewEl = document.getElementById("slot1-preview");
+const slot2PreviewEl = document.getElementById("slot2-preview");
+
+// Crisp vector weapon preview illustrations (zero external image loading!)
+const WEAPON_SVGS = {
+  smg: `<svg viewBox="0 0 120 46" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="8" y="16" width="18" height="8" rx="1.5" fill="#64748b"/>
+    <rect x="24" y="13" width="52" height="14" rx="2" fill="#334155" stroke="#94a3b8" stroke-width="1.2"/>
+    <rect x="76" y="17" width="32" height="5" rx="1" fill="#94a3b8"/>
+    <rect x="44" y="9" width="16" height="4" rx="1" fill="#cbd5e1"/>
+    <path d="M54 27 L60 41 L68 40 L63 27 Z" fill="#475569"/>
+    <path d="M32 27 L27 39 L35 39 L39 27 Z" fill="#64748b"/>
+    <rect x="72" y="25" width="7" height="10" rx="1" fill="#64748b"/>
+  </svg>`,
+  shotgun: `<svg viewBox="0 0 120 46" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M6 21 L28 17 L30 27 L8 33 Z" fill="#8b5a2b" stroke="#c08457" stroke-width="1"/>
+    <rect x="28" y="15" width="34" height="12" rx="1.5" fill="#334155" stroke="#94a3b8" stroke-width="1.2"/>
+    <rect x="62" y="15" width="50" height="5.5" rx="1" fill="#cbd5e1"/>
+    <rect x="62" y="21.5" width="34" height="4.5" rx="1" fill="#64748b"/>
+    <rect x="66" y="20.5" width="22" height="8.5" rx="1.5" fill="#8b5a2b" stroke="#c08457" stroke-width="1"/>
+    <path d="M34 27 L30 37 L38 37 L41 27 Z" fill="#475569"/>
+  </svg>`,
+  sniper: `<svg viewBox="0 0 120 46" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 22 L28 17 L29 27 L6 33 Z" fill="#623b20" stroke="#9a6b43" stroke-width="1"/>
+    <rect x="28" y="16" width="38" height="10" rx="1.5" fill="#334155" stroke="#94a3b8" stroke-width="1.2"/>
+    <rect x="66" y="18.5" width="46" height="4" rx="1" fill="#cbd5e1"/>
+    <rect x="111" y="16.5" width="5" height="8" rx="1" fill="#94a3b8"/>
+    <rect x="34" y="6" width="32" height="7" rx="2" fill="#1e293b" stroke="#fde047" stroke-width="1.1"/>
+    <rect x="42" y="13" width="4" height="3" fill="#94a3b8"/>
+    <rect x="56" y="13" width="4" height="3" fill="#94a3b8"/>
+    <path d="M84 23 L78 36 M84 23 L90 36" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+    <rect x="48" y="26" width="8" height="9" rx="1" fill="#475569"/>
+  </svg>`,
+  pistol: `<svg viewBox="0 0 120 46" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="34" y="12" width="52" height="12" rx="2" fill="#475569" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect x="36" y="23" width="44" height="5" rx="1" fill="#334155"/>
+    <path d="M36 27 L31 41 L44 41 L48 27 Z" fill="#8b5a2b" stroke="#c08457" stroke-width="1"/>
+    <path d="M48 28 Q54 35 60 28" stroke="#94a3b8" stroke-width="1.8" fill="none"/>
+    <rect x="86" y="14" width="6" height="5" rx="1" fill="#94a3b8"/>
+    <rect x="37" y="9" width="6" height="3" rx="0.5" fill="#fde047"/>
+  </svg>`,
+};
+
+function updateWeaponPreviews() {
+  if (slot1PreviewEl && slot1Select) {
+    slot1PreviewEl.innerHTML = WEAPON_SVGS[slot1Select.value] || WEAPON_SVGS.smg;
+  }
+  if (slot2PreviewEl && slot2Select) {
+    slot2PreviewEl.innerHTML = WEAPON_SVGS[slot2Select.value] || WEAPON_SVGS.sniper;
+  }
+}
+
+if (slot1Select) slot1Select.addEventListener("change", updateWeaponPreviews);
+if (slot2Select) slot2Select.addEventListener("change", updateWeaponPreviews);
+updateWeaponPreviews();
 const hudSlot1El = document.getElementById("hud-slot-1");
 const hudSlot2El = document.getElementById("hud-slot-2");
 const weaponNameEl = document.getElementById("weapon-name");
@@ -2084,82 +2139,208 @@ rightBoot.position.set(0, -0.71, -0.04);
 rightBoot.castShadow = true;
 rightLegPivot.add(rightBoot);
 
-// Torso + field backpack
+// Shared stylized hoodie character builder (matching sleek minimalist hoodie + messy hair look!)
+function makeFleeceBumpTexture() {
+  const size = 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#808080";
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1800; i++) {
+    const v = 105 + Math.floor(Math.random() * 48);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  return tex;
+}
+
+const fleeceBump = makeFleeceBumpTexture();
+const hairMat = new THREE.MeshStandardMaterial({ color: 0x22201e, roughness: 0.78, metalness: 0.08 });
+const smoothFaceMat = new THREE.MeshStandardMaterial({ color: 0xe6e0da, roughness: 0.58, metalness: 0.04 });
+const cordMat = new THREE.MeshStandardMaterial({ color: 0xd8d8d4, roughness: 0.7 });
+
+function buildMessyHair(headGroup) {
+  // Inner full hair cap covering back, top & sides (leaves smooth minimalist face clear!)
+  const baseCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.208, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    hairMat
+  );
+  baseCap.position.set(0, 0.015, 0.02);
+  baseCap.rotation.x = 0.25;
+  baseCap.castShadow = true;
+  headGroup.add(baseCap);
+
+  // Layered spiky/swept messy hair tufts matching the reference silhouette
+  const tufts = [
+    // Forehead fringe
+    { x: -0.1, y: 0.14, z: -0.15, rx: -0.6, ry: 0.2, rz: 0.35, s: [0.06, 0.12, 0.08] },
+    { x: -0.02, y: 0.155, z: -0.16, rx: -0.55, ry: 0.0, rz: 0.1, s: [0.065, 0.13, 0.08] },
+    { x: 0.07, y: 0.145, z: -0.15, rx: -0.6, ry: -0.25, rz: -0.25, s: [0.06, 0.12, 0.08] },
+    // Crown volume
+    { x: -0.08, y: 0.21, z: -0.02, rx: 0.2, ry: 0.2, rz: 0.5, s: [0.075, 0.14, 0.09] },
+    { x: 0.0, y: 0.225, z: 0.01, rx: 0.28, ry: 0.0, rz: -0.08, s: [0.085, 0.15, 0.1] },
+    { x: 0.09, y: 0.205, z: -0.01, rx: 0.22, ry: -0.2, rz: -0.45, s: [0.075, 0.14, 0.09] },
+    // Left & right side locks
+    { x: -0.185, y: 0.07, z: -0.02, rx: 0.15, ry: 0.2, rz: 1.05, s: [0.055, 0.13, 0.09] },
+    { x: -0.175, y: 0.02, z: 0.06, rx: 0.35, ry: 0.3, rz: 1.2, s: [0.05, 0.12, 0.08] },
+    { x: 0.185, y: 0.07, z: -0.02, rx: 0.15, ry: -0.2, rz: -1.05, s: [0.055, 0.13, 0.09] },
+    { x: 0.175, y: 0.02, z: 0.06, rx: 0.35, ry: -0.3, rz: -1.2, s: [0.05, 0.12, 0.08] },
+    // Back shaggy layers
+    { x: -0.09, y: 0.04, z: 0.17, rx: 1.1, ry: -0.2, rz: 0.2, s: [0.07, 0.14, 0.09] },
+    { x: 0.0, y: 0.06, z: 0.19, rx: 1.15, ry: 0.0, rz: 0.0, s: [0.08, 0.15, 0.09] },
+    { x: 0.09, y: 0.04, z: 0.17, rx: 1.1, ry: 0.2, rz: -0.2, s: [0.07, 0.14, 0.09] },
+    { x: 0.0, y: 0.14, z: 0.16, rx: 0.85, ry: 0.0, rz: 0.0, s: [0.085, 0.14, 0.09] },
+  ];
+  const tuftGeo = new THREE.ConeGeometry(1, 1, 6);
+  for (const t of tufts) {
+    const m = new THREE.Mesh(tuftGeo, hairMat);
+    m.scale.set(t.s[0], t.s[1], t.s[2]);
+    m.position.set(t.x, t.y, t.z);
+    m.rotation.set(t.rx, t.ry, t.rz);
+    m.castShadow = true;
+    headGroup.add(m);
+  }
+}
+
+function buildHoodieTorsoAndHead(torsoGroup, headGroup, hoodieMat, trimMat) {
+  // Smooth rounded hoodie body with soft cloth bump
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.64, 0.31), hoodieMat);
+  chest.position.y = 0.34;
+  chest.castShadow = true;
+  chest.receiveShadow = true;
+  torsoGroup.add(chest);
+
+  // Rounded shoulders draping smoothly
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 10), hoodieMat);
+    sh.position.set(sx * 0.25, 0.56, 0);
+    sh.scale.set(1.05, 0.88, 1.05);
+    sh.castShadow = true;
+    torsoGroup.add(sh);
+  }
+
+  // Ribbed bottom hoodie hem
+  const hem = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.09, 0.3), trimMat);
+  hem.position.y = 0.045;
+  torsoGroup.add(hem);
+
+  // Front kangaroo pocket
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.19, 0.06), trimMat);
+  pocket.position.set(0, 0.19, -0.15);
+  torsoGroup.add(pocket);
+
+  // Dropped hood collar draped behind neck
+  const hoodCollar = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.072, 10, 18), hoodieMat);
+  hoodCollar.rotation.x = Math.PI / 2 + 0.18;
+  hoodCollar.position.set(0, 0.67, 0.03);
+  hoodCollar.castShadow = true;
+  torsoGroup.add(hoodCollar);
+
+  const hoodBack = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), hoodieMat);
+  hoodBack.scale.set(1.1, 0.72, 0.75);
+  hoodBack.position.set(0, 0.64, 0.15);
+  hoodBack.castShadow = true;
+  torsoGroup.add(hoodBack);
+
+  // Twin hoodie drawstrings hanging down the front
+  for (const sx of [-1, 1]) {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.26, 6), cordMat);
+    cord.position.set(sx * 0.06, 0.5, -0.175);
+    cord.rotation.z = sx * 0.05;
+    torsoGroup.add(cord);
+  }
+
+  // Neck cylinder
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.16, 12), smoothFaceMat);
+  neck.position.set(0, 0.72, 0);
+  torsoGroup.add(neck);
+
+  // Smooth minimalist featureless head (high segments for clean soft shading!)
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.195, 24, 20), smoothFaceMat);
+  head.scale.set(0.95, 1.08, 0.96);
+  head.castShadow = true;
+  headGroup.add(head);
+
+  // Subtle sculpted ears
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), smoothFaceMat);
+    ear.scale.set(0.55, 1.0, 0.85);
+    ear.position.set(sx * 0.18, -0.01, 0.01);
+    headGroup.add(ear);
+  }
+
+  // Layered messy hair
+  buildMessyHair(headGroup);
+}
+
+const playerHoodieMat = new THREE.MeshStandardMaterial({
+  color: 0x3b4248,
+  bumpMap: fleeceBump,
+  bumpScale: 0.018,
+  roughness: 0.92,
+  metalness: 0.02,
+});
+const playerTrimMat = new THREE.MeshStandardMaterial({
+  color: 0x2d3338,
+  bumpMap: fleeceBump,
+  bumpScale: 0.015,
+  roughness: 0.94,
+  metalness: 0.02,
+});
+
+// Torso + stylish pullover hoodie
 const torsoGroup = new THREE.Group();
 torsoGroup.position.y = 0.82;
 playerBodyGroup.add(torsoGroup);
 
-const playerTorso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.68, 0.3), jacketMat);
-playerTorso.position.y = 0.34;
-playerTorso.castShadow = true;
-playerTorso.receiveShadow = true;
-torsoGroup.add(playerTorso);
-
-// Local Ranger tactical chest vest, belt pouches & shoulder pads
-const localVest = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.34), bootMat);
-localVest.position.set(0, 0.39, -0.01);
-localVest.castShadow = true;
-torsoGroup.add(localVest);
-const localBelt = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.09, 0.33), packMat);
-localBelt.position.set(0, 0.08, 0);
-torsoGroup.add(localBelt);
-for (const sx of [-1, 1]) {
-  const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.08), packMat);
-  pouch.position.set(sx * 0.18, 0.12, -0.19);
-  torsoGroup.add(pouch);
-  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), capMat);
-  pad.position.set(sx * 0.32, 0.58, 0);
-  pad.scale.set(1.0, 0.8, 1.15);
-  pad.castShadow = true;
-  torsoGroup.add(pad);
-}
-
-const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.2), packMat);
-backpack.position.set(0, 0.38, 0.22);
-backpack.castShadow = true;
-torsoGroup.add(backpack);
-
-const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.4, 10), capMat);
-bedroll.rotation.z = Math.PI / 2;
-bedroll.position.set(0, 0.63, 0.22);
-bedroll.castShadow = true;
-torsoGroup.add(bedroll);
-
-// Head + ranger cap
 const playerHeadGroup = new THREE.Group();
-playerHeadGroup.position.set(0, 0.86, 0);
+playerHeadGroup.position.set(0, 0.87, 0);
 torsoGroup.add(playerHeadGroup);
 
-const playerHead = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), skinMat);
-playerHead.castShadow = true;
-playerHeadGroup.add(playerHead);
+buildHoodieTorsoAndHead(torsoGroup, playerHeadGroup, playerHoodieMat, playerTrimMat);
 
-const capCrown = new THREE.Mesh(new THREE.SphereGeometry(0.205, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), capMat);
-capCrown.position.y = 0.025;
-capCrown.castShadow = true;
-playerHeadGroup.add(capCrown);
-
-const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.16), capMat);
-capBrim.position.set(0, 0.045, -0.2);
-capBrim.rotation.x = 0.08;
-playerHeadGroup.add(capBrim);
-
-// Arms & classic walnut/steel hunting carbine rifle
+// Arms: rounded hoodie sleeves, ribbed cuffs & smooth hands holding weapon
 const playerAimPivot = new THREE.Group();
 playerAimPivot.position.set(0, 0.56, 0);
 torsoGroup.add(playerAimPivot);
 
-const armGeo = new THREE.BoxGeometry(0.15, 0.17, 0.46);
-const leftArm = new THREE.Mesh(armGeo, jacketMat);
-leftArm.position.set(-0.33, -0.04, -0.2);
-leftArm.rotation.y = -0.35;
+const sleeveGeo = new THREE.CylinderGeometry(0.072, 0.088, 0.44, 12);
+sleeveGeo.rotateX(Math.PI / 2);
+
+const leftArm = new THREE.Mesh(sleeveGeo, playerHoodieMat);
+leftArm.position.set(-0.29, -0.03, -0.2);
+leftArm.rotation.y = -0.32;
 leftArm.castShadow = true;
 playerAimPivot.add(leftArm);
 
-const rightArm = new THREE.Mesh(armGeo, jacketMat);
-rightArm.position.set(0.31, -0.04, -0.2);
+const leftCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 12), playerTrimMat);
+leftCuff.rotation.x = Math.PI / 2;
+leftCuff.position.set(-0.22, -0.03, -0.4);
+playerAimPivot.add(leftCuff);
+
+const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), smoothFaceMat);
+leftHand.position.set(-0.2, -0.03, -0.45);
+playerAimPivot.add(leftHand);
+
+const rightArm = new THREE.Mesh(sleeveGeo, playerHoodieMat);
+rightArm.position.set(0.28, -0.03, -0.2);
 rightArm.castShadow = true;
 playerAimPivot.add(rightArm);
+
+const rightCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 12), playerTrimMat);
+rightCuff.rotation.x = Math.PI / 2;
+rightCuff.position.set(0.28, -0.03, -0.41);
+playerAimPivot.add(rightCuff);
+
+const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), smoothFaceMat);
+rightHand.position.set(0.28, -0.03, -0.46);
+playerAimPivot.add(rightHand);
+
+const armGeo = new THREE.BoxGeometry(0.15, 0.17, 0.46);
 
 const weaponGroup = new THREE.Group();
 const gunBasePos = new THREE.Vector3(0.28, -0.05, -0.44);
@@ -2528,8 +2709,20 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   const body = new THREE.Group();
   group.add(body);
 
-  const jMat = new THREE.MeshStandardMaterial({ color: palette.jacket, roughness: 0.85, metalness: 0.05 });
-  const cMat = new THREE.MeshStandardMaterial({ color: palette.cap, roughness: 0.85, metalness: 0.03 });
+  const jMat = new THREE.MeshStandardMaterial({
+    color: palette.jacket,
+    bumpMap: fleeceBump,
+    bumpScale: 0.018,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const cMat = new THREE.MeshStandardMaterial({
+    color: palette.cap,
+    bumpMap: fleeceBump,
+    bumpScale: 0.015,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
 
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.15, 0.78, 0);
@@ -2538,9 +2731,6 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   lLeg.position.y = -0.34;
   lLeg.castShadow = true;
   leftLegPivot.add(lLeg);
-  const lKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
-  lKnee.position.set(0, -0.38, -0.11);
-  leftLegPivot.add(lKnee);
   const lBoot = new THREE.Mesh(bootGeo, bootMat);
   lBoot.position.set(0, -0.71, -0.04);
   leftLegPivot.add(lBoot);
@@ -2552,9 +2742,6 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   rLeg.position.y = -0.34;
   rLeg.castShadow = true;
   rightLegPivot.add(rLeg);
-  const rKnee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.1), bootMat);
-  rKnee.position.set(0, -0.38, -0.11);
-  rightLegPivot.add(rKnee);
   const rBoot = new THREE.Mesh(bootGeo, bootMat);
   rBoot.position.set(0, -0.71, -0.04);
   rightLegPivot.add(rBoot);
@@ -2562,59 +2749,41 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
   const torso = new THREE.Group();
   torso.position.y = 0.82;
   body.add(torso);
-  const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.68, 0.3), jMat);
-  torsoMesh.position.y = 0.34;
-  torsoMesh.castShadow = true;
-  torso.add(torsoMesh);
 
-  // Tactical armored chest vest & belt pouches
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.42, 0.34), bootMat);
-  vest.position.set(0, 0.39, -0.01);
-  vest.castShadow = true;
-  torso.add(vest);
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.09, 0.33), packMat);
-  belt.position.set(0, 0.08, 0);
-  torso.add(belt);
-  for (const sx of [-1, 1]) {
-    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.08), packMat);
-    pouch.position.set(sx * 0.18, 0.12, -0.19);
-    torso.add(pouch);
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), cMat);
-    pad.position.set(sx * 0.32, 0.58, 0);
-    pad.scale.set(1.0, 0.8, 1.15);
-    pad.castShadow = true;
-    torso.add(pad);
-  }
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.87, 0);
+  torso.add(headGroup);
 
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.2), packMat);
-  pack.position.set(0, 0.38, 0.22);
-  pack.castShadow = true;
-  torso.add(pack);
-  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.4, 10), cMat);
-  roll.rotation.z = Math.PI / 2;
-  roll.position.set(0, 0.63, 0.22);
-  torso.add(roll);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), skinMat);
-  head.position.y = 0.86;
-  head.castShadow = true;
-  torso.add(head);
-
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), cMat);
-  crown.position.y = 0.885;
-  torso.add(crown);
+  buildHoodieTorsoAndHead(torso, headGroup, jMat, cMat);
 
   const aimPivot = new THREE.Group();
   aimPivot.position.set(0, 0.56, 0);
   torso.add(aimPivot);
 
-  const armL = new THREE.Mesh(armGeo, jMat);
-  armL.position.set(-0.33, -0.04, -0.2);
-  armL.rotation.y = -0.35;
+  const armL = new THREE.Mesh(sleeveGeo, jMat);
+  armL.position.set(-0.29, -0.03, -0.2);
+  armL.rotation.y = -0.32;
+  armL.castShadow = true;
   aimPivot.add(armL);
-  const armR = new THREE.Mesh(armGeo, jMat);
-  armR.position.set(0.31, -0.04, -0.2);
+  const cuffL = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 12), cMat);
+  cuffL.rotation.x = Math.PI / 2;
+  cuffL.position.set(-0.22, -0.03, -0.4);
+  aimPivot.add(cuffL);
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), smoothFaceMat);
+  handL.position.set(-0.2, -0.03, -0.45);
+  aimPivot.add(handL);
+
+  const armR = new THREE.Mesh(sleeveGeo, jMat);
+  armR.position.set(0.28, -0.03, -0.2);
+  armR.castShadow = true;
   aimPivot.add(armR);
+  const cuffR = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.06, 12), cMat);
+  cuffR.rotation.x = Math.PI / 2;
+  cuffR.position.set(0.28, -0.03, -0.41);
+  aimPivot.add(cuffR);
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), smoothFaceMat);
+  handR.position.set(0.28, -0.03, -0.46);
+  aimPivot.add(handR);
 
   const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.72), steelMat);
   gun.position.set(0.28, -0.03, -0.52);
@@ -4173,6 +4342,12 @@ document.addEventListener("mousedown", (e) => {
   if (state !== "playing") return;
   if (e.button === 2) {
     isAiming = true;
+    // Cancel active tactical slide immediately when scoping/aiming!
+    if (isSliding) {
+      isSliding = false;
+      slideTimer = 0;
+      slideCooldown = SLIDE_COOLDOWN;
+    }
     return;
   }
   if (e.button !== 0) return;
