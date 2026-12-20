@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Wildwood — 3D Forest Survival</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
@@ -74,6 +74,11 @@
     <div id="combo-badge" class="combo-badge hidden">x2</div>
     <div id="coop-hud-badge" class="coop-hud-badge hidden">ROOM: <span id="hud-room-code">------</span> · <span id="hud-player-count">1</span>P</div>
     <div id="kill-feed" class="kill-feed"></div>
+    <canvas id="minimap" width="136" height="136" class="minimap"></canvas>
+    <div id="scoreboard" class="scoreboard hidden">
+      <div class="sb-header">TACTICAL SCOREBOARD <span class="sb-sub">TAB</span></div>
+      <div id="sb-body" class="sb-body"></div>
+    </div>
 
     <!-- Crosshair & Hit Marker -->
     <div id="sniper-scope" class="hidden">
@@ -120,6 +125,11 @@
           <span class="medkit-label">GRENADE [<span id="grenade-key-hint">G</span>]</span>
           <span id="grenade-count" class="medkit-count">2</span>
         </div>
+        <div class="medkit-row">
+          <span class="medkit-icon gloo-icon">▤</span>
+          <span class="medkit-label">GLOO WALL [<span id="gloo-key-hint">Q</span>]</span>
+          <span id="gloo-count" class="medkit-count">3</span>
+        </div>
       </div>
 
       <div class="hud-card ammo-card">
@@ -140,15 +150,8 @@
 
   <!-- Start Screen -->
   <div id="start-screen" class="overlay">
-    <!-- On-stage Character Switcher Arrows (Left & Right of the 3D character) -->
-    <div class="lobby-char-nav">
-      <button id="char-prev-btn" class="char-arrow-btn" type="button" title="Previous Character">‹</button>
-      <span id="char-nav-label" class="char-nav-label">BOY</span>
-      <button id="char-next-btn" class="char-arrow-btn" type="button" title="Next Character">›</button>
-    </div>
-
     <div class="panel">
-      <div class="badge">3D FOREST SURVIVAL</div>
+      <div class="badge">3D TACTICAL FPS</div>
       <h1 class="title">WILDWOOD</h1>
       <p class="subtitle">
         Explore the sunlit clearing, stay alert in the trees, and survive waves of wild animals.
@@ -170,12 +173,13 @@
       </div>
 
       <div class="loadout-box">
-        <div class="settings-row" style="margin-bottom:4px;">
-          <span class="loadout-title">CHARACTER</span>
-          <div class="seg-toggle">
-            <button id="char-boy-btn" class="seg-btn active" type="button">BOY</button>
-            <button id="char-girl-btn" class="seg-btn" type="button">GIRL</button>
-          </div>
+        <div class="loadout-row">
+          <span class="slot-label">MAP</span>
+          <select id="map-select" class="mp-input weapon-select">
+            <option value="forest" selected>Winter Valley (Snow Outdoor)</option>
+            <option value="building">3-Floor Building (Indoor CQB)</option>
+            <option value="warehouse">Warehouse Depot (LWRP CQB)</option>
+          </select>
         </div>
         <div class="loadout-title">CHOOSE 2 WEAPONS</div>
         <div class="loadout-row">
@@ -213,6 +217,11 @@
         <div id="host-setup-box" class="mp-lobby hidden">
           <div class="loadout-title">CREATE ROOM</div>
           <input id="room-name-input" class="mp-input" type="text" maxlength="20" placeholder="Room Name (e.g. Valley Clash)" />
+          <select id="room-map-select" class="mp-input weapon-select">
+            <option value="forest" selected>Map: Winter Valley (Snow)</option>
+            <option value="building">Map: 3-Floor Building (Indoor)</option>
+            <option value="warehouse">Map: Warehouse Depot (LWRP CQB)</option>
+          </select>
           <div class="setup-row">
             <select id="room-mode-select" class="mp-input weapon-select">
               <option value="coop" selected>CO-OP (Team vs Team)</option>
@@ -305,16 +314,6 @@
         <div class="settings-row">
           <span class="settings-label">VOLUME <strong id="volume-value">80%</strong></span>
           <input id="volume-slider" class="settings-slider" type="range" min="0" max="100" value="80" />
-        </div>
-      </div>
-
-      <div class="settings-section">
-        <div class="settings-row">
-          <span class="settings-label">CAMERA VIEW</span>
-          <div class="seg-toggle">
-            <button id="cam-tps-btn" class="seg-btn active" type="button">3RD PERSON</button>
-            <button id="cam-fps-btn" class="seg-btn" type="button">1ST PERSON</button>
-          </div>
         </div>
       </div>
 
