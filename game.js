@@ -2260,12 +2260,19 @@ function updateCoopUI() {
   pickTeamRedBtn.classList.toggle("active", myTeam === "red");
   pickTeamBlueBtn.classList.toggle("active", myTeam === "blue");
 
-  const redCount = (myTeam === "red" ? 1 : 0) + Array.from(remotePlayers.values()).filter((p) => p.team === "red").length;
-  const blueCount = (myTeam === "blue" ? 1 : 0) + Array.from(remotePlayers.values()).filter((p) => p.team === "blue").length;
+  const redNames = [];
+  const blueNames = [];
+  if (myTeam === "red") redNames.push(`${myName} (You)`);
+  else blueNames.push(`${myName} (You)`);
+  for (const p of remotePlayers.values()) {
+    if (p.team === "blue") blueNames.push(p.name || "Friend");
+    else redNames.push(p.name || "Friend");
+  }
+  const allNames = [ `${myName} (You)`, ...Array.from(remotePlayers.values()).map((p) => p.name || "Friend") ];
   lobbyPlayersEl.textContent =
     gameMode === "coop"
-      ? `Players: ${totalPlayers}  (RED ${redCount} vs BLUE ${blueCount})`
-      : `Rangers connected: ${totalPlayers}`;
+      ? `RED (${redNames.length}): ${redNames.join(", ") || "—"}\nBLUE (${blueNames.length}): ${blueNames.join(", ") || "—"}`
+      : `Players (${totalPlayers}): ${allNames.join(", ")}`;
 
   hudRoomCodeEl.textContent = roomCode || "------";
   hudPlayerCountEl.textContent = String(totalPlayers);
@@ -2425,6 +2432,8 @@ function createRemotePlayer(id, name = "Ranger", colorIdx = 0) {
     moving: false,
     sprinting: false,
     grounded: true,
+    dead: false,
+    fallAngle: 0,
     gait: 0,
     tag,
   };
@@ -2628,8 +2637,45 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
         data.damage || 30,
         data.attackerTeam || "",
         data.attackerName || "Enemy",
-        !!data.isHeadshot
+        !!data.isHeadshot,
+        data.attackerId || ""
       );
+    }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "playerDied") {
+    const id = data.id;
+    const rp = remotePlayers.get(id);
+    if (rp) {
+      rp.dead = true;
+      rp.fallAngle = 0.05;
+    }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "killConfirm") {
+    addKillFeed(data.killer || "Ranger", data.victim || "Target", !!data.isHeadshot);
+    // Show instant center banner to the KILLER!
+    if (peer && data.killerId === peer.id) {
+      if (data.isHeadshot) {
+        headshots += 1;
+        sound.hit(true);
+        showToast("⌖ HEADSHOT KILL!", true, 1.3);
+      } else {
+        sound.hit(false);
+        showToast("BODYSHOT KILL", false, 1.1);
+      }
     }
     if (netMode === "host") {
       for (const [cid, c] of clientConns) {
@@ -2714,6 +2760,7 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
     rp.moving = !!data.moving;
     rp.sprinting = !!data.sprinting;
     rp.grounded = !!data.grounded;
+    rp.dead = !!data.dead;
     if (netMode === "host") {
       // Relay to other clients
       for (const [cid, c] of clientConns) {
@@ -3225,7 +3272,7 @@ function getAnimalHeadCenter(a) {
 }
 
 function shoot() {
-  if (state !== "playing" || isReloading || fireTimer > 0) return;
+  if (state !== "playing" || isDead || isReloading || fireTimer > 0) return;
   if (ammo <= 0) {
     startReload();
     return;
@@ -3366,13 +3413,14 @@ function respawnLocalPlayer() {
   isSliding = false;
   isCrouching = false;
   isProne = false;
+  playerRig.rotation.x = 0;
   respawnTimer = 0;
   respawnOverlayEl.classList.add("hidden");
   updateHUD();
   showToast("RESPAWNED!", false, 1.0);
 }
 
-function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot = false) {
+function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot = false, attackerId = "") {
   if (state !== "playing" || isDead) return;
   health = Math.max(0, health - amount);
   damageFlashTimer = 0.3;
@@ -3381,14 +3429,18 @@ function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot =
 
   if (health <= 0) {
     if (gameMode === "coop" && netMode !== "solo") {
-      // PvP Death: award opposing team a point + broadcast kill feed + 5-second random respawn!
+      // PvP Death: drop body flat onto ground + notify everyone + 5-second random respawn!
       isDead = true;
       isMouseDown = false;
       isAiming = false;
       respawnTimer = 5.0;
       respawnCountdownEl.textContent = "5";
       respawnOverlayEl.classList.remove("hidden");
+      playerRig.rotation.x = -Math.PI / 2;
+      playerRig.position.y += 0.2;
       updateScopeState();
+
+      broadcast({ type: "playerDied", id: peer ? peer.id : "host" });
 
       const scoringTeam = attackerTeam || (myTeam === "red" ? "blue" : "red");
       if (scoringTeam === "red") redScore += 1;
@@ -3397,7 +3449,13 @@ function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot =
 
       if (attackerName) {
         addKillFeed(attackerName, myName, isHeadshot);
-        broadcast({ type: "killFeed", killer: attackerName, victim: myName, isHeadshot });
+        broadcast({
+          type: "killConfirm",
+          killerId: attackerId,
+          killer: attackerName,
+          victim: myName,
+          isHeadshot,
+        });
       }
       updateCoopUI();
     } else {
@@ -3945,10 +4003,42 @@ function updatePlaying(dt) {
     }
   }
 
-  // Handle 5-second PvP random respawn countdown
+  // Handle 5-second PvP random respawn countdown (still broadcast dead state!)
   if (isDead) {
     respawnTimer -= dt;
     respawnCountdownEl.textContent = String(Math.max(1, Math.ceil(respawnTimer)));
+    if (netMode !== "solo") {
+      netSendTimer += dt;
+      if (netSendTimer >= 0.12) {
+        netSendTimer = 0;
+        broadcast({
+          type: "playerState",
+          id: peer ? peer.id : "host",
+          name: myName,
+          x: Number(playerPos.x.toFixed(2)),
+          y: Number(Math.max(0, getHillHeightAt(playerPos.x, playerPos.z)).toFixed(2)),
+          z: Number(playerPos.z.toFixed(2)),
+          yaw: Number(yaw.toFixed(3)),
+          pitch: 0,
+          crouch: false,
+          moving: false,
+          sprinting: false,
+          grounded: true,
+          dead: true,
+        });
+      }
+    }
+    // Keep animating other remote players smoothly while waiting to respawn
+    for (const rp of remotePlayers.values()) {
+      rp.group.position.lerp(rp.targetPos, Math.min(1, dt * 12));
+      if (rp.dead) {
+        rp.fallAngle = Math.min(Math.PI / 2, (rp.fallAngle || 0) + dt * 6.5);
+        rp.group.rotation.x = -rp.fallAngle;
+      } else {
+        rp.fallAngle = 0;
+        rp.group.rotation.x = 0;
+      }
+    }
     if (respawnTimer <= 0) {
       respawnLocalPlayer();
     }
@@ -4090,7 +4180,7 @@ function updatePlaying(dt) {
   // Downstream river current sweeps player along +z when wading in water
   if (inWaterNow && feetY <= 0.12) {
     playerPos.z += RIVER_FLOW_SPEED * dt;
-    playerPos.z = Math.min(ARENA_HALF - PLAYER_RADIUS - 0.3, playerPos.z);
+    playerPos.z = Math.min(PLAYABLE_LIMIT - PLAYER_RADIUS - 1.5, playerPos.z);
     if (!wasInRiver) {
       sound._noise(0.24, 0.18, 1200, "bandpass");
     }
@@ -4197,10 +4287,10 @@ function updatePlaying(dt) {
       for (let s = 1; s <= 3; s++) {
         probe.copy(prevPos).addScaledVector(seg, s / 3);
 
-        // PvP hit check against opposing team players in Co-op mode
+        // PvP hit check against opposing team players in Co-op mode (skip dead players!)
         if (gameMode === "coop" && netMode !== "solo") {
           for (const rp of remotePlayers.values()) {
-            if (rp.team === myTeam) continue; // No friendly fire
+            if (rp.team === myTeam || rp.dead) continue; // No friendly fire & no hitting corpses
             const rx = rp.group.position.x;
             const ry = rp.group.position.y;
             const rz = rp.group.position.z;
@@ -4218,6 +4308,7 @@ function updatePlaying(dt) {
                 targetId: rp.id,
                 damage: dmg,
                 attackerTeam: myTeam,
+                attackerId: peer ? peer.id : "host",
                 attackerName: myName,
                 isHeadshot: isHead,
               });
@@ -4274,14 +4365,25 @@ function updatePlaying(dt) {
         moving: isMoving,
         sprinting,
         grounded: isGrounded,
+        dead: isDead,
       });
     }
   }
 
-  // Smoothly animate remote co-op rangers
+  // Smoothly animate remote co-op rangers (including dramatic fall-down death pose!)
   for (const rp of remotePlayers.values()) {
     rp.group.position.lerp(rp.targetPos, Math.min(1, dt * 14));
     rp.group.rotation.y = rp.yaw;
+    if (rp.dead) {
+      rp.fallAngle = Math.min(Math.PI / 2, (rp.fallAngle || 0) + dt * 7.2);
+      rp.group.rotation.x = -rp.fallAngle;
+      rp.group.position.y = Math.max(rp.targetPos.y, 0) + 0.22 * (rp.fallAngle / (Math.PI / 2));
+      if (rp.tag) rp.tag.visible = false;
+      continue;
+    }
+    rp.fallAngle = 0;
+    rp.group.rotation.x = 0;
+    if (rp.tag) rp.tag.visible = true;
     rp.aimPivot.rotation.x = rp.pitch * 0.85;
     rp.torsoGroup.position.y = rp.crouch ? 0.5 : 0.82;
     rp.torsoGroup.rotation.x = rp.crouch ? 0.2 : 0;

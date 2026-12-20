@@ -654,7 +654,12 @@ kbd {
 .lobby-players {
   font-size: 13px;
   font-weight: 600;
-  color: #cbd5e1;
+  color: #e2e8f0;
+  line-height: 1.55;
+  white-space: pre-line;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 8px;
+  padding: 8px 10px;
 }
 
 .mp-status {
