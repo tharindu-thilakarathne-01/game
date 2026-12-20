@@ -7923,3 +7923,390 @@ if (introScreenEl) {
   }
   setTimeout(finishIntro, 2100);
 }
+
+
+// =============================================================================
+// FULL MOBILE / TOUCH CONTROLS ENGINE (Auto-shown on touch devices!)
+// =============================================================================
+const isTouchDevice =
+  window.matchMedia("(pointer: coarse)").matches ||
+  "ontouchstart" in window ||
+  navigator.maxTouchPoints > 0;
+
+const mobileControlsEl = document.getElementById("mobile-controls");
+const touchLookZoneEl = document.getElementById("touch-look-zone");
+const joyZoneEl = document.getElementById("joy-zone");
+const joyKnobEl = document.getElementById("joy-knob");
+const mobPauseBtn = document.getElementById("mob-pause-btn");
+const mobFireBtn = document.getElementById("mob-fire-btn");
+const mobAdsBtn = document.getElementById("mob-ads-btn");
+const mobReloadBtn = document.getElementById("mob-reload-btn");
+const mobJumpBtn = document.getElementById("mob-jump-btn");
+const mobCrouchBtn = document.getElementById("mob-crouch-btn");
+const mobSwapBtn = document.getElementById("mob-swap-btn");
+const mobHealBtn = document.getElementById("mob-heal-btn");
+const mobNadeBtn = document.getElementById("mob-nade-btn");
+const mobGlooBtn = document.getElementById("mob-gloo-btn");
+
+function updateMobileControlsVisibility() {
+  if (!mobileControlsEl) return;
+  if (typeof isEditingHud !== "undefined" && isEditingHud) {
+    mobileControlsEl.classList.remove("hidden");
+    return;
+  }
+  const show = isTouchDevice && state === "playing" && !isDead;
+  mobileControlsEl.classList.toggle("hidden", !show);
+}
+
+// Keep visibility synced cleanly inside the animation loop
+setInterval(updateMobileControlsVisibility, 120);
+
+if (mobileControlsEl && isTouchDevice) {
+  // Helper: trigger a virtual key press through the game's existing keydown/keyup logic
+  const fireKey = (code, type = "keydown") => {
+    window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+  };
+
+  // --- LEFT VIRTUAL MOVEMENT JOYSTICK (Multi-touch safe!) ---
+  let joyTouchId = null;
+  let joyOriginX = 0;
+  let joyOriginY = 0;
+  const joyMaxR = 44;
+
+  const setJoyKeys = (nx, ny) => {
+    const kb = settings.keybinds;
+    const dead = 0.24;
+    if (ny < -dead) keys.add(kb.forward); else keys.delete(kb.forward);
+    if (ny > dead) keys.add(kb.back); else keys.delete(kb.back);
+    if (nx < -dead) keys.add(kb.left); else keys.delete(kb.left);
+    if (nx > dead) keys.add(kb.right); else keys.delete(kb.right);
+    // Auto-sprint when pushed near outer rim!
+    if (Math.hypot(nx, ny) > 0.82 && ny < -0.3) keys.add(kb.sprint);
+    else keys.delete(kb.sprint);
+  };
+
+  const resetJoy = () => {
+    joyTouchId = null;
+    if (joyKnobEl) joyKnobEl.style.transform = "translate(0px, 0px)";
+    setJoyKeys(0, 0);
+  };
+
+  if (joyZoneEl) {
+    joyZoneEl.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      sound.unlock();
+      if (joyTouchId !== null) return;
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      const rect = joyZoneEl.getBoundingClientRect();
+      joyOriginX = rect.left + rect.width / 2;
+      joyOriginY = rect.top + rect.height / 2;
+    }, { passive: false });
+
+    joyZoneEl.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.identifier !== joyTouchId) continue;
+        let dx = t.clientX - joyOriginX;
+        let dy = t.clientY - joyOriginY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > joyMaxR) {
+          dx = (dx / dist) * joyMaxR;
+          dy = (dy / dist) * joyMaxR;
+        }
+        if (joyKnobEl) joyKnobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+        setJoyKeys(dx / joyMaxR, dy / joyMaxR);
+      }
+    }, { passive: false });
+
+    joyZoneEl.addEventListener("touchend", (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) resetJoy();
+      }
+    });
+    joyZoneEl.addEventListener("touchcancel", resetJoy);
+  }
+
+  // --- RIGHT FREE-LOOK TOUCH AIM PAD (Multi-touch safe!) ---
+  let lookTouchId = null;
+  let lookLastX = 0;
+  let lookLastY = 0;
+  const touchSens = 0.0046;
+
+  if (touchLookZoneEl) {
+    touchLookZoneEl.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      sound.unlock();
+      if (lookTouchId !== null) return;
+      const t = e.changedTouches[0];
+      lookTouchId = t.identifier;
+      lookLastX = t.clientX;
+      lookLastY = t.clientY;
+    }, { passive: false });
+
+    touchLookZoneEl.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (state !== "playing") return;
+      for (const t of e.changedTouches) {
+        if (t.identifier !== lookTouchId) continue;
+        const dx = t.clientX - lookLastX;
+        const dy = t.clientY - lookLastY;
+        lookLastX = t.clientX;
+        lookLastY = t.clientY;
+        const sens = isAiming && getActiveWeapon().id === "sniper" ? touchSens * 0.42 : touchSens;
+        yaw -= dx * sens;
+        pitch = Math.max(-1.42, Math.min(1.42, pitch - dy * sens));
+      }
+    }, { passive: false });
+
+    touchLookZoneEl.addEventListener("touchend", (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === lookTouchId) lookTouchId = null;
+      }
+    });
+    touchLookZoneEl.addEventListener("touchcancel", () => { lookTouchId = null; });
+  }
+
+  // --- FIRE BUTTON (Press & hold for full-auto + supports firing grenades/gloo!) ---
+  if (mobFireBtn) {
+    mobFireBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      sound.unlock();
+      if (holdingGrenade) {
+        throwGrenade();
+      } else if (holdingGlooWall) {
+        placeGlooWall();
+      } else {
+        isMouseDown = true;
+        shoot();
+      }
+      mobFireBtn.classList.add("active");
+    }, { passive: false });
+    const stopFire = (e) => {
+      e.preventDefault();
+      isMouseDown = false;
+      mobFireBtn.classList.remove("active");
+    };
+    mobFireBtn.addEventListener("touchend", stopFire, { passive: false });
+    mobFireBtn.addEventListener("touchcancel", stopFire);
+  }
+
+  // --- ADS / SCOPE TOGGLE ---
+  if (mobAdsBtn) {
+    mobAdsBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      isAiming = !isAiming;
+      mobAdsBtn.classList.toggle("active", isAiming);
+      updateScopeState();
+    }, { passive: false });
+  }
+
+  // --- RELOAD ---
+  if (mobReloadBtn) {
+    mobReloadBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      startReload();
+    }, { passive: false });
+  }
+
+  // --- JUMP ---
+  if (mobJumpBtn) {
+    mobJumpBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey(settings.keybinds.jump, "keydown");
+    }, { passive: false });
+    mobJumpBtn.addEventListener("touchend", () => fireKey(settings.keybinds.jump, "keyup"));
+  }
+
+  // --- CROUCH / SLIDE ---
+  if (mobCrouchBtn) {
+    mobCrouchBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey(settings.keybinds.crouch, "keydown");
+    }, { passive: false });
+    mobCrouchBtn.addEventListener("touchend", () => fireKey(settings.keybinds.crouch, "keyup"));
+  }
+
+  // --- WEAPON SWAP (1 <-> 2) ---
+  if (mobSwapBtn) {
+    mobSwapBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      selectWeaponSlot(activeSlot === 0 ? 1 : 0);
+    }, { passive: false });
+  }
+
+  // --- UTILITY BUTTONS (MEDKIT / GRENADE / GLOO WALL / PAUSE) ---
+  if (mobHealBtn) {
+    mobHealBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey(settings.keybinds.heal, "keydown");
+    }, { passive: false });
+  }
+  if (mobNadeBtn) {
+    mobNadeBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey(settings.keybinds.grenade, "keydown");
+    }, { passive: false });
+  }
+  if (mobGlooBtn) {
+    mobGlooBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey(settings.keybinds.gloo, "keydown");
+    }, { passive: false });
+  }
+  if (mobPauseBtn) {
+    mobPauseBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      fireKey("Escape", "keydown");
+    }, { passive: false });
+  }
+}
+
+
+// =============================================================================
+// CUSTOM HUD DRAG-AND-DROP EDITOR (Works with BOTH Mouse & Touch!)
+// =============================================================================
+const CUSTOM_HUD_KEY = "wildwood_custom_hud_v1";
+const editHudBtn = document.getElementById("edit-hud-btn");
+const hudEditorBarEl = document.getElementById("hud-editor-bar");
+const hudSaveBtn = document.getElementById("hud-save-btn");
+const hudResetBtn = document.getElementById("hud-reset-btn");
+
+const HUD_DRAGGABLE_IDS = [
+  "joy-zone",
+  "mob-fire-btn",
+  "mob-ads-btn",
+  "mob-reload-btn",
+  "mob-jump-btn",
+  "mob-crouch-btn",
+  "mob-swap-btn",
+  "mob-heal-btn",
+  "mob-nade-btn",
+  "mob-gloo-btn",
+  "mob-pause-btn",
+  "minimap",
+];
+let isEditingHud = false;
+let hudLayout = {};
+
+function loadHudLayout() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_HUD_KEY);
+    hudLayout = raw ? JSON.parse(raw) : {};
+  } catch {
+    hudLayout = {};
+  }
+  applyHudLayout();
+}
+
+function applyHudLayout() {
+  for (const id of HUD_DRAGGABLE_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const saved = hudLayout[id];
+    if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
+      el.style.left = `${saved.left}px`;
+      el.style.top = `${saved.top}px`;
+      el.style.right = "auto";
+      el.style.bottom = "auto";
+      el.style.transform = "none";
+    } else {
+      el.style.left = "";
+      el.style.top = "";
+      el.style.right = "";
+      el.style.bottom = "";
+      el.style.transform = "";
+    }
+  }
+}
+
+function saveHudLayout() {
+  try {
+    localStorage.setItem(CUSTOM_HUD_KEY, JSON.stringify(hudLayout));
+  } catch {
+    // ignore quota
+  }
+}
+
+function enterHudEditor() {
+  isEditingHud = true;
+  document.body.classList.add("hud-editing");
+  if (pauseScreenEl) pauseScreenEl.classList.add("hidden");
+  if (hudEl) hudEl.classList.remove("hidden");
+  if (mobileControlsEl) mobileControlsEl.classList.remove("hidden");
+  if (hudEditorBarEl) hudEditorBarEl.classList.remove("hidden");
+  for (const id of HUD_DRAGGABLE_IDS) {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("hud-draggable");
+  }
+}
+
+function exitHudEditor(save = true) {
+  isEditingHud = false;
+  document.body.classList.remove("hud-editing");
+  if (hudEditorBarEl) hudEditorBarEl.classList.add("hidden");
+  for (const id of HUD_DRAGGABLE_IDS) {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove("hud-draggable");
+  }
+  if (save) {
+    saveHudLayout();
+    showToast("HUD LAYOUT SAVED!", false, 1.4);
+  }
+  if (state === "paused" && pauseScreenEl) {
+    pauseScreenEl.classList.remove("hidden");
+  }
+  updateMobileControlsVisibility();
+}
+
+// Attach smooth pointer drag handlers to every customizable HUD item
+for (const id of HUD_DRAGGABLE_IDS) {
+  const el = document.getElementById(id);
+  if (!el) continue;
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  el.addEventListener("pointerdown", (e) => {
+    if (!isEditingHud) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = true;
+    const rect = el.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    try { el.setPointerCapture(e.pointerId); } catch {}
+  });
+
+  el.addEventListener("pointermove", (e) => {
+    if (!dragging || !isEditingHud) return;
+    e.preventDefault();
+    const maxL = Math.max(0, window.innerWidth - el.offsetWidth);
+    const maxT = Math.max(0, window.innerHeight - el.offsetHeight);
+    const left = Math.max(0, Math.min(maxL, e.clientX - offsetX));
+    const top = Math.max(0, Math.min(maxT, e.clientY - offsetY));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.transform = "none";
+    hudLayout[id] = { left: Math.round(left), top: Math.round(top) };
+  });
+
+  const endDrag = () => { dragging = false; };
+  el.addEventListener("pointerup", endDrag);
+  el.addEventListener("pointercancel", endDrag);
+}
+
+if (editHudBtn) editHudBtn.addEventListener("click", enterHudEditor);
+if (hudSaveBtn) hudSaveBtn.addEventListener("click", () => exitHudEditor(true));
+if (hudResetBtn) {
+  hudResetBtn.addEventListener("click", () => {
+    hudLayout = {};
+    localStorage.removeItem(CUSTOM_HUD_KEY);
+    applyHudLayout();
+    showToast("HUD RESET TO DEFAULT", false, 1.3);
+  });
+}
+
+loadHudLayout();
