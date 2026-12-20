@@ -20,6 +20,20 @@
 <body>
   <canvas id="game-canvas"></canvas>
 
+  <!-- Cinematic Load Intro -->
+  <div id="intro-screen" class="intro-screen">
+    <div class="intro-content">
+      <div class="intro-star">✦</div>
+      <div class="intro-sub-top">WINTER EDITION</div>
+      <h1 class="intro-title">WILDWOOD</h1>
+      <div class="intro-tagline">3D FOREST SURVIVAL · TEAM ARENA</div>
+      <div class="intro-bar-track">
+        <div id="intro-bar-fill" class="intro-bar-fill"></div>
+      </div>
+      <div class="intro-skip">Click anywhere to skip</div>
+    </div>
+  </div>
+
   <!-- Damage / flash vignette -->
   <div id="damage-vignette" class="vignette"></div>
   <div id="muzzle-vignette" class="vignette"></div>
@@ -233,7 +247,10 @@
         <div id="mp-status" class="mp-status hidden"></div>
       </div>
 
-      <div class="best-row">Best Score: <span id="menu-best-score">0</span></div>
+      <div class="best-row">
+        Best Score: <span id="menu-best-score">0</span>
+        · <button id="menu-fullscreen-btn" class="btn-mini" type="button">⛶ FULLSCREEN</button>
+      </div>
     </div>
   </div>
 
@@ -246,6 +263,7 @@
         <button id="resume-btn" class="btn-primary">RESUME</button>
         <button id="open-settings-btn" class="btn-secondary">SETTINGS</button>
         <button id="pause-restart-btn" class="btn-secondary">RESTART</button>
+        <button id="leave-game-btn" class="btn-secondary btn-leave">LEAVE TO MENU</button>
       </div>
     </div>
 
@@ -257,6 +275,10 @@
         <div class="settings-row">
           <span class="settings-label">SOUND</span>
           <button id="sound-toggle-btn" class="btn-mini">ON</button>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label">FULLSCREEN</span>
+          <button id="fullscreen-toggle-btn" class="btn-mini" type="button">OFF</button>
         </div>
         <div class="settings-row">
           <span class="settings-label">VOLUME <strong id="volume-value">80%</strong></span>
@@ -330,7 +352,10 @@
           <span id="final-headshots" class="stat-val">0</span>
         </div>
       </div>
-      <button id="restart-btn" class="btn-primary">PLAY AGAIN</button>
+      <div class="btn-row">
+        <button id="restart-btn" class="btn-primary">PLAY AGAIN</button>
+        <button id="gameover-menu-btn" class="btn-secondary">MAIN MENU</button>
+      </div>
     </div>
   </div>
 

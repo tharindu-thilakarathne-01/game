@@ -62,7 +62,9 @@ const gameoverScreenEl = document.getElementById("gameover-screen");
 const playBtn = document.getElementById("play-btn");
 const resumeBtn = document.getElementById("resume-btn");
 const pauseRestartBtn = document.getElementById("pause-restart-btn");
+const leaveGameBtn = document.getElementById("leave-game-btn");
 const restartBtn = document.getElementById("restart-btn");
+const gameoverMenuBtn = document.getElementById("gameover-menu-btn");
 const menuBestScoreEl = document.getElementById("menu-best-score");
 
 const finalScoreEl = document.getElementById("final-score");
@@ -146,7 +148,7 @@ function addKillFeed(killer, victim, isHeadshot) {
   }
   setTimeout(() => {
     el.remove();
-  }, 4200);
+  }, 5000);
 }
 
 // Weapon loadout DOM refs
@@ -161,6 +163,8 @@ const pauseMainPanelEl = document.getElementById("pause-main-panel");
 const openSettingsBtn = document.getElementById("open-settings-btn");
 const settingsPanelEl = document.getElementById("settings-panel");
 const soundToggleBtn = document.getElementById("sound-toggle-btn");
+const fullscreenToggleBtn = document.getElementById("fullscreen-toggle-btn");
+const menuFullscreenBtn = document.getElementById("menu-fullscreen-btn");
 const volumeSlider = document.getElementById("volume-slider");
 const volumeValueEl = document.getElementById("volume-value");
 const camTpsBtn = document.getElementById("cam-tps-btn");
@@ -183,6 +187,7 @@ const DEFAULT_KEYBINDS = {
   crouch: "KeyC",
   prone: "KeyZ",
   heal: "KeyH",
+  pickup: "KeyF",
   reload: "KeyR",
   slot1: "Digit1",
   slot2: "Digit2",
@@ -197,6 +202,7 @@ const KEYBIND_LABELS = {
   crouch: "Crouch",
   prone: "Prone",
   heal: "Medkit (Heal)",
+  pickup: "Pickup Gun",
   reload: "Reload",
   slot1: "Weapon Slot 1",
   slot2: "Weapon Slot 2",
@@ -1348,6 +1354,97 @@ function addCampfire(x, z) {
   registerBoxCollider(x, z, 1.8, 0.9, 1.8);
 }
 
+const ladders = []; // { x, z, minY, maxY, radius }
+
+function addFortTower(x, z, w = 5.4, h = 5.2) {
+  const fort = new THREE.Group();
+  fort.position.set(x, 0, z);
+
+  // Main square tower body (solid box collider)
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), cabinWallMat);
+  body.position.y = h / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  fort.add(body);
+  registerBoxCollider(x, z, w, h, w, 0);
+
+  // 4 Reinforced corner pillars (kulunu)
+  const pillarGeo = new THREE.BoxGeometry(0.55, h + 1.35, 0.55);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const p = new THREE.Mesh(pillarGeo, stoneWallMat);
+      p.position.set(sx * (w / 2 - 0.1), (h + 1.35) / 2, sz * (w / 2 - 0.1));
+      p.castShadow = true;
+      p.receiveShadow = true;
+      fort.add(p);
+    }
+  }
+
+  // Flat snowy roof deck
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.28, w + 0.5), roofMat);
+  deck.position.y = h + 0.14;
+  deck.receiveShadow = true;
+  deck.castShadow = true;
+  fort.add(deck);
+
+  // Low chest-high rooftop parapet walls for sniper cover (leave front open for ladder!)
+  const paraH = 1.05;
+  const backPara = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, paraH, 0.28), stoneWallMat);
+  backPara.position.set(0, h + paraH / 2 + 0.1, -w / 2 + 0.14);
+  backPara.castShadow = true;
+  fort.add(backPara);
+  for (const sx of [-1, 1]) {
+    const sidePara = new THREE.Mesh(new THREE.BoxGeometry(0.28, paraH, w), stoneWallMat);
+    sidePara.position.set(sx * (w / 2 - 0.14), h + paraH / 2 + 0.1, 0);
+    sidePara.castShadow = true;
+    fort.add(sidePara);
+  }
+
+  // Front wooden ladder (inimaga) reaching from ground to rooftop!
+  const ladderZ = w / 2 + 0.24;
+  const railGeo = new THREE.BoxGeometry(0.11, h + 0.9, 0.11);
+  for (const lx of [-0.46, 0.46]) {
+    const rail = new THREE.Mesh(railGeo, woodMat);
+    rail.position.set(lx, (h + 0.9) / 2, ladderZ);
+    rail.castShadow = true;
+    fort.add(rail);
+  }
+  const rungGeo = new THREE.BoxGeometry(0.95, 0.08, 0.09);
+  for (let ry = 0.45; ry <= h + 0.35; ry += 0.52) {
+    const rung = new THREE.Mesh(rungGeo, barkMat);
+    rung.position.set(0, ry, ladderZ);
+    fort.add(rung);
+  }
+
+  scene.add(fort);
+  ladders.push({ x, z: z + ladderZ + 0.35, minY: 0, maxY: h + 0.32, radius: 1.45 });
+}
+
+function addStonePillar(x, z, r = 0.95, h = 7.4) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+
+  const base = new THREE.Mesh(new THREE.BoxGeometry(r * 2.4, 0.65, r * 2.4), stoneWallMat);
+  base.position.y = 0.325;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  g.add(base);
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r, h, 10), stoneWallMat);
+  shaft.position.y = 0.65 + h / 2;
+  shaft.castShadow = true;
+  shaft.receiveShadow = true;
+  g.add(shaft);
+
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(r * 2.3, 0.55, r * 2.3), roofMat);
+  cap.position.y = 0.65 + h + 0.27;
+  cap.castShadow = true;
+  g.add(cap);
+
+  scene.add(g);
+  registerBoxCollider(x, z, r * 2.1, h + 1.0, r * 2.1, 0);
+}
+
 function addWoodenBridge(z) {
   const cx = getRiverCenterX(z);
   const bridge = new THREE.Group();
@@ -1860,6 +1957,22 @@ function buildForestWorld() {
   addCabin(36, -44, 8.6, 6.8, 4.1, false);  // North Ridge Cabin
   addWatchtower(24, 34);                    // Tall Lookout Tower
 
+  // Square Fort Towers (kotu gewal) with climbable ladders (inimaga)!
+  addFortTower(-2, -16, 5.4, 5.2);   // Central North Fort
+  addFortTower(32, 2, 5.6, 5.8);     // East Sniper Fort
+  addFortTower(-36, -4, 5.4, 5.2);   // West River Fort
+  addFortTower(8, 36, 5.4, 5.0);     // South Bridge Fort
+
+  // Tall Stone & Timber Pillars (kulunu) around the valley
+  addStonePillar(-4, 10, 0.95, 7.2);
+  addStonePillar(16, 14, 0.9, 6.8);
+  addStonePillar(-26, -24, 1.05, 8.2);
+  addStonePillar(26, -28, 1.0, 7.8);
+  addStonePillar(-26, 28, 1.0, 7.6);
+  addStonePillar(44, -18, 1.05, 8.4);
+  addStonePillar(-48, -32, 1.05, 8.0);
+  addStonePillar(50, 36, 1.0, 7.8);
+
   // Rich playable forest clearing trees (well spaced away from river & cabins)
   const innerTrees = [
     [-2, -32, "pine", 1.2], [12, -30, "oak", 1.15], [24, -22, "pine", 1.25],
@@ -2137,7 +2250,105 @@ let isMouseDown = false;
 const animals = [];
 const bullets = [];
 const particles = [];
+const droppedGuns = []; // { id, weaponId, x, y, z, life, mesh }
 let nextAnimalId = 1;
+let pickupHintShown = "";
+
+function spawnDroppedGun(weaponId, x, y, z, id = null, sendNet = false) {
+  if (!WEAPONS[weaponId]) return;
+  const gunId = id || `${Date.now()}-${Math.floor(Math.random() * 99999)}`;
+  const g = new THREE.Group();
+  const baseY = Math.max(y, getHillHeightAt(x, z), 0);
+  g.position.set(x, baseY + 0.28, z);
+
+  // Subtle golden ground halo ring so players easily spot dropped guns in the snow
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.58, 24),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = -0.22;
+  g.add(ring);
+
+  // 3D dropped weapon silhouette scaled per weapon type
+  const w = WEAPONS[weaponId];
+  const gunHolder = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.72), steelMat);
+  gunHolder.add(body);
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.3), walnutMat);
+  stock.position.set(0, -0.02, 0.38);
+  gunHolder.add(stock);
+  if (w.showScope) {
+    const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.24, 8), steelMat);
+    sc.rotation.x = Math.PI / 2;
+    sc.position.set(0, 0.12, -0.04);
+    gunHolder.add(sc);
+  }
+  gunHolder.scale.set(w.scale[0] * 1.15, w.scale[1] * 1.15, w.scale[2] * 1.15);
+  gunHolder.rotation.z = Math.PI / 2;
+  g.add(gunHolder);
+
+  scene.add(g);
+  droppedGuns.push({ id: gunId, weaponId, x, y: baseY, z, life: 20.0, mesh: g, holder: gunHolder });
+
+  if (sendNet && netMode !== "solo") {
+    broadcast({ type: "gunDrop", id: gunId, weaponId, x, y: baseY, z });
+  }
+}
+
+function removeDroppedGun(gunId) {
+  const idx = droppedGuns.findIndex((dg) => dg.id === gunId);
+  if (idx === -1) return;
+  scene.remove(droppedGuns[idx].mesh);
+  droppedGuns.splice(idx, 1);
+}
+
+function findNearestDroppedGun() {
+  let best = null;
+  let bestDist = 2.9;
+  for (const dg of droppedGuns) {
+    const d = Math.hypot(playerPos.x - dg.x, playerPos.z - dg.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = dg;
+    }
+  }
+  return best;
+}
+
+function tryPickupDroppedGun() {
+  if (state !== "playing" || isDead) return;
+  const dg = findNearestDroppedGun();
+  if (!dg) return;
+
+  const newWeaponId = dg.weaponId;
+  const oldWeaponId = loadout[activeSlot];
+  const dropX = playerPos.x;
+  const dropY = Math.max(0, playerPos.y - currentEyeHeight);
+  const dropZ = playerPos.z;
+  const pickedId = dg.id;
+
+  // Remove picked-up gun & tell everyone
+  removeDroppedGun(pickedId);
+  if (netMode !== "solo") {
+    broadcast({ type: "gunPickup", id: pickedId });
+  }
+
+  // Drop the player's PREVIOUS active gun onto the ground (stays 20 seconds!)
+  spawnDroppedGun(oldWeaponId, dropX, dropY, dropZ, null, true);
+
+  // Equip the picked-up gun in the active slot with full mag
+  loadout[activeSlot] = newWeaponId;
+  slotAmmo[activeSlot] = WEAPONS[newWeaponId].maxAmmo;
+  ammo = slotAmmo[activeSlot];
+  isReloading = false;
+  isAiming = false;
+  applyWeaponVisual();
+  updateScopeState();
+  sound.reload();
+  updateHUD();
+  showToast(`PICKED UP ${WEAPONS[newWeaponId].name}`, false, 1.1);
+}
 
 // =============================================================================
 // PEERJS CO-OP MULTIPLAYER STATE
@@ -2632,6 +2843,8 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
   }
 
   if (data.type === "pvpHit") {
+    // Hard server/client-side no-friendly-fire guard
+    if (data.attackerTeam && data.attackerTeam === myTeam) return;
     if (peer && data.targetId === peer.id && gameMode === "coop" && !isDead) {
       damagePlayer(
         data.damage || 30,
@@ -2656,6 +2869,28 @@ function handleNetMessage(senderId, data, colorIdx = 0) {
       rp.dead = true;
       rp.fallAngle = 0.05;
     }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "gunDrop") {
+    if (!droppedGuns.some((d) => d.id === data.id)) {
+      spawnDroppedGun(data.weaponId, data.x, data.y || 0, data.z, data.id, false);
+    }
+    if (netMode === "host") {
+      for (const [cid, c] of clientConns) {
+        if (cid !== senderId && c.open) c.send(data);
+      }
+    }
+    return;
+  }
+
+  if (data.type === "gunPickup") {
+    removeDroppedGun(data.id);
     if (netMode === "host") {
       for (const [cid, c] of clientConns) {
         if (cid !== senderId && c.open) c.send(data);
@@ -3422,6 +3657,8 @@ function respawnLocalPlayer() {
 
 function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot = false, attackerId = "") {
   if (state !== "playing" || isDead) return;
+  // Never take friendly-fire damage from a teammate in Co-op PvP
+  if (gameMode === "coop" && attackerTeam && attackerTeam === myTeam) return;
   health = Math.max(0, health - amount);
   damageFlashTimer = 0.3;
   sound.playerHit();
@@ -3441,6 +3678,11 @@ function damagePlayer(amount, attackerTeam = "", attackerName = "", isHeadshot =
       updateScopeState();
 
       broadcast({ type: "playerDied", id: peer ? peer.id : "host" });
+
+      // Drop killed player's currently held gun onto the ground for 20 seconds!
+      const dropWeaponId = loadout[activeSlot];
+      const dropY = Math.max(0, playerPos.y - currentEyeHeight);
+      spawnDroppedGun(dropWeaponId, playerPos.x, dropY, playerPos.z, null, true);
 
       const scoringTeam = attackerTeam || (myTeam === "red" ? "blue" : "red");
       if (scoringTeam === "red") redScore += 1;
@@ -3596,6 +3838,9 @@ function clearEntities() {
 
   for (const pt of particles) scene.remove(pt.mesh);
   particles.length = 0;
+
+  for (const dg of droppedGuns) scene.remove(dg.mesh);
+  droppedGuns.length = 0;
 }
 
 function resetGame() {
@@ -3804,6 +4049,24 @@ settingsBackBtn.addEventListener("click", () => {
   settingsPanelEl.classList.add("hidden");
   pauseMainPanelEl.classList.remove("hidden");
 });
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  } else {
+    document.exitFullscreen?.().catch(() => {});
+  }
+}
+
+function updateFullscreenButtons() {
+  const isFs = !!document.fullscreenElement;
+  if (fullscreenToggleBtn) fullscreenToggleBtn.textContent = isFs ? "ON" : "OFF";
+  if (menuFullscreenBtn) menuFullscreenBtn.textContent = isFs ? "⛶ EXIT FULL" : "⛶ FULLSCREEN";
+}
+
+document.addEventListener("fullscreenchange", updateFullscreenButtons);
+if (fullscreenToggleBtn) fullscreenToggleBtn.addEventListener("click", toggleFullscreen);
+if (menuFullscreenBtn) menuFullscreenBtn.addEventListener("click", toggleFullscreen);
+
 soundToggleBtn.addEventListener("click", () => {
   settings.soundEnabled = !settings.soundEnabled;
   saveSettings();
@@ -3838,10 +4101,45 @@ settingsResetBtn.addEventListener("click", () => {
   syncSettingsUI();
   updateScopeState();
 });
+function leaveToMainMenu() {
+  disconnectCoop();
+  clearEntities();
+  state = "menu";
+  isMouseDown = false;
+  isAiming = false;
+  isDead = false;
+  isSliding = false;
+  isCrouching = false;
+  isProne = false;
+  listeningAction = null;
+  respawnTimer = 0;
+  playerRig.rotation.x = 0;
+  keys.clear();
+
+  if (document.pointerLockElement === canvas) {
+    document.exitPointerLock();
+  }
+
+  hudEl.classList.add("hidden");
+  pauseScreenEl.classList.add("hidden");
+  gameoverScreenEl.classList.add("hidden");
+  respawnOverlayEl.classList.add("hidden");
+  settingsPanelEl.classList.add("hidden");
+  pauseMainPanelEl.classList.remove("hidden");
+  startScreenEl.classList.remove("hidden");
+  if (killFeedEl) killFeedEl.innerHTML = "";
+  updateScopeState();
+
+  // Repopulate a few ambient animals for the menu backdrop
+  for (let i = 0; i < 4; i++) spawnAnimal();
+}
+
 pauseRestartBtn.addEventListener("click", () => {
   if (netMode === "host") broadcast({ type: "restart" });
   startGame(false);
 });
+if (leaveGameBtn) leaveGameBtn.addEventListener("click", leaveToMainMenu);
+if (gameoverMenuBtn) gameoverMenuBtn.addEventListener("click", leaveToMainMenu);
 restartBtn.addEventListener("click", () => {
   if (netMode === "host") broadcast({ type: "restart" });
   startGame(false);
@@ -3937,6 +4235,7 @@ document.addEventListener("keydown", (e) => {
     if (e.code === kb.slot2) switchWeaponSlot(1);
     if (e.code === kb.reload) startReload();
     if (e.code === kb.heal && !e.repeat) useMedkit();
+    if (e.code === kb.pickup && !e.repeat) tryPickupDroppedGun();
     if (e.code === kb.prone && !e.repeat) {
       isSliding = false;
       slideTimer = 0;
@@ -4162,10 +4461,31 @@ function updatePlaying(dt) {
   const prevEyeHeight = currentEyeHeight;
   currentEyeHeight += (targetEyeHeight - currentEyeHeight) * Math.min(1, dt * 15);
 
-  // Gravity & jumping
+  // Gravity, jumping & climbable wooden ladders (inimaga)
   let feetY = playerPos.y - prevEyeHeight;
-  playerVel.y -= GRAVITY * dt;
-  feetY += playerVel.y * dt;
+  let onLadder = false;
+  for (const ld of ladders) {
+    const ldDist = Math.hypot(playerPos.x - ld.x, playerPos.z - ld.z);
+    if (ldDist <= ld.radius && feetY <= ld.maxY + 0.3) {
+      const climbUp = keys.has(kb.forward) || keys.has("ArrowUp") || keys.has(kb.jump);
+      const climbDown = keys.has(kb.backward) || keys.has("ArrowDown");
+      if (climbUp) {
+        onLadder = true;
+        playerVel.y = 0;
+        feetY = Math.min(ld.maxY, feetY + 6.4 * dt);
+        break;
+      } else if (climbDown && feetY > 0.05) {
+        onLadder = true;
+        playerVel.y = 0;
+        feetY = Math.max(0, feetY - 5.2 * dt);
+        break;
+      }
+    }
+  }
+  if (!onLadder) {
+    playerVel.y -= GRAVITY * dt;
+    feetY += playerVel.y * dt;
+  }
 
   resolveHorizontalCollision(playerPos, PLAYER_RADIUS, feetY, currentEyeHeight);
 
@@ -4592,6 +4912,29 @@ function updateVFX(dt) {
     }
   }
 
+  // Update dropped guns (gentle spin + 20-second expiration + nearby [F] prompt)
+  for (let i = droppedGuns.length - 1; i >= 0; i--) {
+    const dg = droppedGuns[i];
+    dg.life -= dt;
+    dg.holder.rotation.y += dt * 1.4;
+    if (dg.life <= 0) {
+      scene.remove(dg.mesh);
+      droppedGuns.splice(i, 1);
+    }
+  }
+  if (state === "playing" && !isDead) {
+    const near = findNearestDroppedGun();
+    if (near) {
+      const hint = `[${formatKeyCode(settings.keybinds.pickup)}] SWAP ${WEAPONS[near.weaponId].name}`;
+      if (pickupHintShown !== hint || toastTimer <= 0.15) {
+        pickupHintShown = hint;
+        showToast(hint, false, 0.35);
+      }
+    } else {
+      pickupHintShown = "";
+    }
+  }
+
   // Keep falling snow centered around the player / camera with gentle wind sway
   const posAttr = dustMotes.geometry.attributes.position;
   for (let i = 0; i < moteCount; i++) {
@@ -4620,12 +4963,111 @@ function updateBackdropCamera(dt) {
 // =============================================================================
 let lastTime = performance.now();
 
+function updateMultiplayerWhilePaused(dt) {
+  // Keep match timer ticking so friends are NEVER frozen when Host presses ESC!
+  if (matchDuration > 0) {
+    matchTimeLeft = Math.max(0, matchTimeLeft - dt);
+    matchTimerEl.textContent = formatClock(matchTimeLeft);
+    if (matchTimeLeft <= 0) {
+      triggerGameOver();
+      return;
+    }
+  }
+
+  // Keep bullets flying visibly
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.mesh.position.addScaledVector(b.vel, dt);
+    b.life -= dt;
+    if (b.life <= 0 || pointHitsObstacle(b.mesh.position)) {
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+    }
+  }
+
+  // Keep animating remote players smoothly
+  for (const rp of remotePlayers.values()) {
+    rp.group.position.lerp(rp.targetPos, Math.min(1, dt * 14));
+    rp.group.rotation.y = rp.yaw;
+    if (rp.dead) {
+      rp.fallAngle = Math.min(Math.PI / 2, (rp.fallAngle || 0) + dt * 7.2);
+      rp.group.rotation.x = -rp.fallAngle;
+      rp.group.position.y = Math.max(rp.targetPos.y, 0) + 0.22 * (rp.fallAngle / (Math.PI / 2));
+      if (rp.tag) rp.tag.visible = false;
+    } else {
+      rp.fallAngle = 0;
+      rp.group.rotation.x = 0;
+      if (rp.tag) rp.tag.visible = true;
+      rp.aimPivot.rotation.x = rp.pitch * 0.85;
+      if (rp.moving && rp.grounded) {
+        rp.gait += dt * (rp.sprinting ? 14 : rp.crouch ? 6.5 : 10);
+        const sw = Math.sin(rp.gait) * (rp.sprinting ? 0.65 : 0.45);
+        rp.leftLeg.rotation.x = sw;
+        rp.rightLeg.rotation.x = -sw;
+      } else {
+        rp.leftLeg.rotation.x *= 0.82;
+        rp.rightLeg.rotation.x *= 0.82;
+      }
+    }
+  }
+
+  // Keep Story Co-op animals moving & synced if Host is paused!
+  if (netMode === "host" && gameMode !== "coop") {
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
+      let targetX = playerPos.x;
+      let targetZ = playerPos.z;
+      let dist = Math.hypot(playerPos.x - a.root.position.x, playerPos.z - a.root.position.z);
+      for (const rp of remotePlayers.values()) {
+        const rd = Math.hypot(rp.group.position.x - a.root.position.x, rp.group.position.z - a.root.position.z);
+        if (rd < dist) {
+          dist = rd;
+          targetX = rp.group.position.x;
+          targetZ = rp.group.position.z;
+        }
+      }
+      const dir = new THREE.Vector3(targetX - a.root.position.x, 0, targetZ - a.root.position.z);
+      if (dist > 0.001) {
+        dir.divideScalar(dist);
+        a.root.rotation.y = Math.atan2(dir.x, dir.z);
+        a.root.position.x += dir.x * a.speed * dt;
+        a.root.position.z += dir.z * a.speed * dt;
+      }
+      resolveHorizontalCollision(a.root.position, a.radius, 0, a.bodyHeight);
+      a.root.position.y = isInRiver(a.root.position.x, a.root.position.z)
+        ? -0.36
+        : isOnBridge(a.root.position.x, a.root.position.z)
+        ? 0.39
+        : getHillHeightAt(a.root.position.x, a.root.position.z);
+    }
+
+    animalSyncTimer += dt;
+    if (animalSyncTimer >= 0.066) {
+      animalSyncTimer = 0;
+      broadcast({
+        type: "animals",
+        list: animals.map((a) => ({
+          id: a.id,
+          species: a.species,
+          x: Number(a.root.position.x.toFixed(2)),
+          z: Number(a.root.position.z.toFixed(2)),
+          rot: Number(a.root.rotation.y.toFixed(2)),
+          hp: Math.round(a.hp),
+          maxHp: a.maxHp,
+          speed: a.speed,
+        })),
+      });
+    }
+  }
+}
+
 function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
   if (state === "playing") updatePlaying(dt);
+  else if (state === "paused" && netMode !== "solo") updateMultiplayerWhilePaused(dt);
   else if (state === "menu" || state === "gameover") updateBackdropCamera(dt);
 
   updateVFX(dt);
@@ -4636,3 +5078,25 @@ function animate(now) {
 playerRig.position.set(0, 0, 14);
 for (let i = 0; i < 4; i++) spawnAnimal();
 requestAnimationFrame(animate);
+
+// Cinematic load intro animation (smooth bar -> fade-out, click anywhere to skip)
+const introScreenEl = document.getElementById("intro-screen");
+const introBarFillEl = document.getElementById("intro-bar-fill");
+if (introScreenEl) {
+  let introDone = false;
+  const finishIntro = () => {
+    if (introDone) return;
+    introDone = true;
+    if (introBarFillEl) introBarFillEl.style.width = "100%";
+    introScreenEl.classList.add("fade-out");
+    setTimeout(() => introScreenEl.classList.add("hidden"), 700);
+  };
+
+  introScreenEl.addEventListener("click", finishIntro);
+  if (introBarFillEl) {
+    requestAnimationFrame(() => { introBarFillEl.style.width = "38%"; });
+    setTimeout(() => { if (!introDone) introBarFillEl.style.width = "74%"; }, 650);
+    setTimeout(() => { if (!introDone) introBarFillEl.style.width = "100%"; }, 1450);
+  }
+  setTimeout(finishIntro, 2100);
+}
